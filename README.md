@@ -3,8 +3,8 @@
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)
 ![uv managed](https://img.shields.io/badge/dependencies-uv-654FF0?logo=uv&logoColor=white)
 ![ruff format](https://img.shields.io/badge/format-ruff-D7FF64?logo=ruff&logoColor=111111)
-[![Lint](https://github.com/kodokunoaki/MovieRecBot/actions/workflows/lint.yml/badge.svg)](https://github.com/kodokunoaki/local-llm-chat/actions/workflows/lint.yml)
-[![Tests](https://github.com/kodokunoaki/MovieRecBot/actions/workflows/test.yml/badge.svg)](https://github.com/kodokunoaki/local-llm-chat/actions/workflows/test.yml)
+[![Lint](https://github.com/kodokunoaki/MovieRecBot/actions/workflows/lint.yml/badge.svg)](https://github.com/kodokunoaki/MovieRecBot/actions/workflows/lint.yml)
+[![Tests](https://github.com/kodokunoaki/MovieRecBot/actions/workflows/test.yml/badge.svg)](https://github.com/kodokunoaki/MovieRecBot/actions/workflows/test.yml)
 
 A Telegram chatbot that recommends movies using a local LLM (Qwen2.5-3B-Instruct
 via llama.cpp) and RAG over a movie catalog stored in Qdrant.
