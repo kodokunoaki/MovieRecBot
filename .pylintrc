@@ -1,0 +1,23 @@
+[MAIN]
+py-version=3.12
+ignore=.venv
+persistent=no
+load-plugins=
+
+[FORMAT]
+max-line-length=88
+
+[MESSAGES CONTROL]
+disable=
+    missing-module-docstring,
+    missing-class-docstring,
+    missing-function-docstring,
+    too-few-public-methods,
+    duplicate-code
+
+[DESIGN]
+max-args=8
+max-attributes=12
+
+[TYPECHECK]
+generated-members=ui.*

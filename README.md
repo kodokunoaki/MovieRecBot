@@ -1,0 +1,132 @@
+# movie-rec-bot — «Что посмотреть?»
+
+![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)
+![uv managed](https://img.shields.io/badge/dependencies-uv-654FF0?logo=uv&logoColor=white)
+![ruff format](https://img.shields.io/badge/format-ruff-D7FF64?logo=ruff&logoColor=111111)
+[![Lint](https://github.com/kodokunoaki/MovieRecBot/actions/workflows/lint.yml/badge.svg)](https://github.com/kodokunoaki/local-llm-chat/actions/workflows/lint.yml)
+[![Tests](https://github.com/kodokunoaki/MovieRecBot/actions/workflows/test.yml/badge.svg)](https://github.com/kodokunoaki/local-llm-chat/actions/workflows/test.yml)
+
+A Telegram chatbot that recommends movies using a local LLM (Qwen2.5-3B-Instruct
+via llama.cpp) and RAG over a movie catalog stored in Qdrant.
+
+---
+
+## What it does
+
+You tell the bot roughly what you want to watch ("something atmospheric like
+Dune, but shorter"), and it:
+
+1. Extracts your intent (genres, mood, similar titles, constraints) using a
+   local LLM
+2. Retrieves matching candidates from a Qdrant vector store, combining
+   semantic search with structured filters (genre, runtime, release year)
+3. Generates a final recommendation with reasoning, using another LLM call
+4. Remembers what it's already shown you, so it doesn't repeat itself across
+   a conversation
+
+---
+
+## Services
+
+| Service        | What it does                                            |
+|----------------|-----------------------------------------------------------|
+| `bot`          | Telegram interface (aiogram)                                |
+| `orchestrator` | FastAPI service: intent extraction, retrieval, recommendation |
+| `llm_server`   | llama.cpp server running Qwen2.5-3B-Instruct GGUF             |
+| `ingestion`    | One-time load of the TMDB CSV snapshot into Qdrant            |
+| `qdrant`       | Vector store for the movie catalog                            |
+| `redis`        | Conversation history and shown-movie tracking                 |
+
+---
+
+## Prerequisites
+
+- Docker and Docker Compose
+- [uv](https://docs.astral.sh/uv/) for local (non-Docker) development
+- A GPU is recommended for `llm_server` (CUDA image, `--n-gpu-layers`
+  configurable — see below) but not strictly required; it will run on CPU
+  more slowly if no GPU is available
+- A Telegram bot token (from [@BotFather](https://t.me/BotFather))
+- The TMDB CSV snapshot (see "Data" below)
+
+---
+
+## Setup
+
+1. Copy the environment template and fill in your values:
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Place the TMDB dataset at `ingestion/data/TMDB_movie_dataset_v11.csv`
+   (see "Data" section below for details — this file is not committed to
+   the repo).
+
+3. Install dependencies (for local dev outside Docker):
+   ```bash
+   uv sync --all-packages
+   ```
+
+4. Bring up the stack:
+   ```bash
+   docker compose up -d
+   ```
+
+   On first run, `llm_server` downloads the model from Hugging Face — this
+   can take several minutes depending on your connection. Subsequent
+   restarts reuse the cached model (`model-cache` volume).
+
+5. Run the ingestion pipeline once, to populate Qdrant (only needed the
+   first time, or after intentionally replacing the CSV snapshot):
+   ```bash
+   cd ingestion
+   uv run python -m app.load_dump
+   uv run python -m app.embed_and_upsert
+   ```
+
+6. Check that things are up:
+   ```bash
+   curl http://localhost:8000/health        # orchestrator
+   curl http://localhost:8081/v1/models      # llm_server
+   ```
+
+---
+
+## Configuration
+
+All configuration is via environment variables — see `.env.example` for the
+full, current list. Key ones:
+
+| Variable | Purpose |
+|---|---|
+| `TELEGRAM_BOT_TOKEN` | Token from BotFather |
+| `LLM_IMAGE` | llama.cpp server image (default: prebuilt CUDA image) |
+| `MODEL_REPO` / `MODEL_FILE` | Which GGUF model to pull from Hugging Face |
+| `LLM_CONTEXT_SIZE` | Context window for the LLM server |
+| `LLM_GPU_LAYERS` | Number of layers offloaded to GPU |
+| `TMDB_DUMP_PATH` | Path to the local, frozen TMDB CSV snapshot |
+| `EMBEDDING_MODEL_NAME` | Embedding model used for Qdrant vectors |
+
+This section must stay in sync with the actual `Settings` fields in each
+service — update it whenever configuration changes.
+
+---
+
+## Data
+
+The movie catalog comes from a **frozen TMDB CSV snapshot**
+(dated 2026-07-15), not a live API. This is a
+deliberate choice for this personal, non-commercial project.
+
+---
+
+## Development
+
+Quick reference for pre-commit checklist:
+
+```bash
+uv run ruff format .                                    # format
+uv run pylint bot orchestrator ingestion shared          # lint
+uv run pytest tests/unit                                 # unit tests
+uv run pytest tests/integration -m integration            # integration tests (needs docker compose up)
+```
