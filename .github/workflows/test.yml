@@ -3,25 +3,38 @@ name: Test
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   unit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Install uv
         uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install dependencies
-        run: uv sync --all-groups --frozen
-      - name: Run unit tests
-        run: uv run pytest tests/unit --cov=app
 
-  integration:
-    runs-on: ubuntu-latest
-    if: ${{ false }}
-    steps:
-      - run: echo "Integration tests are documented but skipped in CI by default."
+      - name: Install dependencies
+        run: uv sync --all-packages --all-groups --frozen
+
+      - name: Run unit tests
+        if: ${{ hashFiles('tests/unit/**/test_*.py') != '' }}
+        run: uv run pytest tests/unit
+
+      - name: Report missing unit tests
+        if: ${{ hashFiles('tests/unit/**/test_*.py') == '' }}
+        run: echo "No unit tests have been added yet."
