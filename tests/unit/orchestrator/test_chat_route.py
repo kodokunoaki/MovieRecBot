@@ -11,7 +11,7 @@ ORCHESTRATOR_DIR = PROJECT_ROOT / "orchestrator"
 sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(ORCHESTRATOR_DIR))
 
-from app.main import create_app
+from app.main import create_app  # noqa: E402  # Import follows test-specific paths.
 
 
 class StubLLMClient:
