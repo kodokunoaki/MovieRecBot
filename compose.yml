@@ -52,6 +52,10 @@ services:
       dockerfile: orchestrator/Dockerfile
     ports:
       - "8000:8000"
+    environment:
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://llm_server:8080}
+      LLM_API_KEY: ${LLM_API_KEY:-not-needed}
+      LLM_REQUEST_TIMEOUT_SECONDS: ${LLM_REQUEST_TIMEOUT_SECONDS:-120}
     depends_on:
       qdrant:
         condition: service_started

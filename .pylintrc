@@ -1,5 +1,6 @@
 [MAIN]
 py-version=3.12
+init-hook='import sys; sys.path.insert(0, ".")'
 ignore=.venv
 persistent=no
 load-plugins=

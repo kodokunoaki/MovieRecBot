@@ -101,6 +101,9 @@ full, current list. Key ones:
 |---|---|
 | `TELEGRAM_BOT_TOKEN` | Token from BotFather |
 | `LLM_IMAGE` | llama.cpp server image (default: prebuilt CUDA image) |
+| `LLM_BASE_URL` | OpenAI-compatible llama.cpp URL used by the orchestrator |
+| `LLM_API_KEY` | API key sent by the orchestrator (not required by default llama.cpp) |
+| `LLM_REQUEST_TIMEOUT_SECONDS` | Timeout for one orchestrator-to-LLM request |
 | `MODEL_REPO` / `MODEL_FILE` | Which GGUF model to pull from Hugging Face |
 | `LLM_CONTEXT_SIZE` | Context window for the LLM server |
 | `LLM_GPU_LAYERS` | Number of layers offloaded to GPU |

@@ -3,7 +3,26 @@
 import uvicorn
 from fastapi import FastAPI
 
-app = FastAPI()
+from app.api.routes import router
+from app.core.config import settings
+from app.llm_client import LLMClientProtocol, LlamaCppClient
+
+
+def create_app(llm_client: LLMClientProtocol) -> FastAPI:
+    """Create the HTTP application with its injected LLM dependency."""
+    application = FastAPI()
+    application.state.llm_client = llm_client
+    application.include_router(router)
+    return application
+
+
+app = create_app(
+    LlamaCppClient(
+        base_url=settings.llm_base_url,
+        api_key=settings.llm_api_key,
+        request_timeout_seconds=settings.llm_request_timeout_seconds,
+    )
+)
 
 
 @app.get("/health")

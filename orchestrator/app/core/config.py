@@ -1,12 +1,17 @@
 """Configuration for the orchestrator service."""
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """Environment-backed orchestrator settings for the infrastructure phase."""
+    """Environment-backed settings for the orchestrator service."""
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    llm_base_url: str = "http://llm_server:8080"
+    llm_api_key: str = "not-needed"
+    llm_request_timeout_seconds: float = Field(default=120.0, gt=0)
 
 
 settings = Settings()

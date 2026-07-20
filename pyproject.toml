@@ -12,5 +12,11 @@ dev = [
     "ruff>=0.9.0",
 ]
 
+[tool.pytest.ini_options]
+pythonpath = ["."]
+markers = [
+    "integration: requires the Docker Compose services to be running",
+]
+
 [tool.uv.workspace]
 members = ["bot", "orchestrator", "ingestion", "shared"]
