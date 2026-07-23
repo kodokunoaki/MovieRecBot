@@ -3,7 +3,11 @@ name = "movie-rec-ingestion"
 version = "0.1.0"
 description = "Offline TMDB dump ingestion for movie-rec-bot"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "fastembed>=0.8.0",
+    "pydantic-settings>=2.14.2",
+    "qdrant-client>=1.18.0",
+]
 
 [build-system]
 requires = ["hatchling"]

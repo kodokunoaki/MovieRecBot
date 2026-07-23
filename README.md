@@ -81,7 +81,7 @@ Dune, but shorter"), and it:
    ```bash
    cd ingestion
    uv run python -m app.load_dump
-   uv run python -m app.embed_and_upsert
+   QDRANT_URL=http://127.0.0.1:6333 uv run python -m app.embed_and_upsert
    ```
 
 6. Check that things are up:
@@ -109,6 +109,8 @@ full, current list. Key ones:
 | `LLM_GPU_LAYERS` | Number of layers offloaded to GPU |
 | `TMDB_DUMP_PATH` | Path to the local, frozen TMDB CSV snapshot |
 | `EMBEDDING_MODEL_NAME` | Embedding model used for Qdrant vectors |
+| `MOVIE_INGESTION_LIMIT` | Number of highest-popularity usable movies to ingest |
+| `INGESTION_BATCH_SIZE` | Number of documents embedded and upserted per batch |
 
 This section must stay in sync with the actual `Settings` fields in each
 service — update it whenever configuration changes.
