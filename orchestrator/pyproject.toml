@@ -5,9 +5,11 @@ description = "HTTP orchestration service for movie-rec-bot"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115.0",
+    "fastembed>=0.8.0",
     "httpx>=0.28.1",
     "movie-rec-shared",
     "pydantic-settings>=2.7.0",
+    "qdrant-client>=1.18.0",
     "uvicorn>=0.34.0",
 ]
 

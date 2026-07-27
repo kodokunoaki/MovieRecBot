@@ -51,11 +51,16 @@ services:
       context: .
       dockerfile: orchestrator/Dockerfile
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
       LLM_BASE_URL: ${LLM_BASE_URL:-http://llm_server:8080}
       LLM_API_KEY: ${LLM_API_KEY:-not-needed}
       LLM_REQUEST_TIMEOUT_SECONDS: ${LLM_REQUEST_TIMEOUT_SECONDS:-120}
+      EMBEDDING_MODEL_NAME: ${EMBEDDING_MODEL_NAME:-BAAI/bge-small-en-v1.5}
+      QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
+      RETRIEVAL_TOP_K: ${RETRIEVAL_TOP_K:-5}
+    volumes:
+      - embedding-model-cache:/root/.cache
     depends_on:
       qdrant:
         condition: service_started
@@ -77,3 +82,4 @@ services:
 volumes:
   qdrant_storage:
   model-cache:
+  embedding-model-cache:

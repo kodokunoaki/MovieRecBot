@@ -1,28 +1,54 @@
 """Entrypoint for the orchestrator HTTP service."""
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
 import uvicorn
 from fastapi import FastAPI
 
 from app.api.routes import router
 from app.core.config import settings
+from app.core.retriever import QdrantRetriever, QdrantVectorStore
+from app.embedding_client import FastEmbedClient
 from app.llm_client import LLMClientProtocol, LlamaCppClient
+from shared.app.protocols import MovieRetrieverProtocol
 
 
-def create_app(llm_client: LLMClientProtocol) -> FastAPI:
-    """Create the HTTP application with its injected LLM dependency."""
-    application = FastAPI()
-    application.state.llm_client = llm_client
+@asynccontextmanager
+async def _lifespan(application: FastAPI) -> AsyncGenerator[None]:
+    """Initialize live dependencies once when the service starts."""
+    if not hasattr(application.state, "llm_client"):
+        application.state.llm_client = LlamaCppClient(
+            base_url=settings.llm_base_url,
+            api_key=settings.llm_api_key,
+            request_timeout_seconds=settings.llm_request_timeout_seconds,
+        )
+    if not hasattr(application.state, "movie_retriever"):
+        embedding_client = FastEmbedClient(settings.embedding_model_name)
+        vector_store = QdrantVectorStore(settings.qdrant_url)
+        application.state.movie_retriever = QdrantRetriever(
+            embedding_client=embedding_client,
+            vector_store=vector_store,
+            retrieval_top_k=settings.retrieval_top_k,
+        )
+    yield
+
+
+def create_app(
+    llm_client: LLMClientProtocol | None = None,
+    movie_retriever: MovieRetrieverProtocol | None = None,
+) -> FastAPI:
+    """Create the HTTP app with injected test doubles or startup dependencies."""
+    application = FastAPI(lifespan=_lifespan)
+    if llm_client is not None:
+        application.state.llm_client = llm_client
+    if movie_retriever is not None:
+        application.state.movie_retriever = movie_retriever
     application.include_router(router)
     return application
 
 
-app = create_app(
-    LlamaCppClient(
-        base_url=settings.llm_base_url,
-        api_key=settings.llm_api_key,
-        request_timeout_seconds=settings.llm_request_timeout_seconds,
-    )
-)
+app = create_app()
 
 
 @app.get("/health")

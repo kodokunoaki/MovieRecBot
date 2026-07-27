@@ -12,6 +12,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(ORCHESTRATOR_DIR))
 
 from app.main import create_app  # noqa: E402  # Import follows test-specific paths.
+from shared.app.schemas import MovieCard  # noqa: E402  # Import follows paths.
 
 
 class StubLLMClient:
@@ -22,9 +23,18 @@ class StubLLMClient:
         return f"Reply: {message}"
 
 
+class StubMovieRetriever:
+    """In-memory retrieval implementation used to keep the unit test offline."""
+
+    def retrieve(self, query_text: str) -> list[MovieCard]:
+        """Return a deterministic result for the supplied query."""
+        assert query_text == "Привет, как дела?"
+        return [MovieCard(tmdb_id=438631, title="Dune", year=2021)]
+
+
 def test_chat_returns_the_passthrough_response_shape() -> None:
     """The chat endpoint returns the stable response contract without I/O."""
-    app = create_app(StubLLMClient())
+    app = create_app(StubLLMClient(), StubMovieRetriever())
 
     async def post_chat() -> httpx.Response:
         transport = httpx.ASGITransport(app=app)
@@ -42,6 +52,8 @@ def test_chat_returns_the_passthrough_response_shape() -> None:
     assert response.status_code == 200
     assert response.json() == {
         "reply_text": "Reply: Привет, как дела?",
-        "movie_cards": [],
+        "movie_cards": [
+            {"tmdb_id": 438631, "title": "Dune", "year": 2021, "reason": ""}
+        ],
         "clarification_needed": False,
     }

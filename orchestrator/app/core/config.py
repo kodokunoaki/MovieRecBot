@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     llm_base_url: str = "http://llm_server:8080"
     llm_api_key: str = "not-needed"
     llm_request_timeout_seconds: float = Field(default=120.0, gt=0)
+    embedding_model_name: str = "BAAI/bge-small-en-v1.5"
+    qdrant_url: str = "http://qdrant:6333"
+    retrieval_top_k: int = Field(default=5, gt=0)
 
 
 settings = Settings()

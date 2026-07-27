@@ -16,9 +16,18 @@ class ChatRequest(BaseModel):
     message: str
 
 
+class MovieCard(BaseModel):
+    """A compact movie result returned to the Telegram layer."""
+
+    tmdb_id: int
+    title: str
+    year: int | None
+    reason: str = ""
+
+
 class ChatResponse(BaseModel):
     """The orchestrator's response to a chat message."""
 
     reply_text: str
-    movie_cards: list[object] = Field(default_factory=list)
+    movie_cards: list[MovieCard] = Field(default_factory=list)
     clarification_needed: bool = False
