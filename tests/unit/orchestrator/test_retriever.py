@@ -31,11 +31,23 @@ class FakeVectorStore:
         self.received_vector: list[float] | None = None
         self.received_limit: int | None = None
 
-    def search(self, vector: list[float], limit: int) -> list[MovieCard]:
-        """Record the query and return a deterministic card."""
+    def search(
+        self,
+        vector: list[float],
+        limit: int,
+        payload_fields: list[str],
+    ) -> list[dict[str, object]]:
+        """Record the query and return a deterministic payload."""
         self.received_vector = vector
         self.received_limit = limit
-        return [MovieCard(tmdb_id=62, title="2001: A Space Odyssey", year=1968)]
+        assert payload_fields == ["tmdb_id", "title", "release_year"]
+        return [
+            {
+                "tmdb_id": 62,
+                "title": "2001: A Space Odyssey",
+                "release_year": 1968,
+            }
+        ]
 
 
 def test_retriever_embeds_the_raw_query_and_returns_vector_results() -> None:

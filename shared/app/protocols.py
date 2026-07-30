@@ -1,6 +1,8 @@
-"""Narrow shared interfaces for injectable retrieval dependencies."""
+"""Narrow shared interfaces for injectable embedding and vector-store clients."""
 
-from typing import Protocol
+from typing import Any, Protocol
+
+from qdrant_client.http import models
 
 from shared.app.schemas import MovieCard
 
@@ -12,11 +14,26 @@ class EmbeddingClientProtocol(Protocol):
         """Return the embedding vector for a single text value."""
 
 
-class VectorStoreProtocol(Protocol):
+class VectorSearchProtocol(Protocol):
     """Search an already embedded movie collection."""
 
-    def search(self, vector: list[float], limit: int) -> list[MovieCard]:
-        """Return the highest-ranked movies for one query vector."""
+    def search(
+        self,
+        vector: list[float],
+        limit: int,
+        payload_fields: list[str],
+    ) -> list[dict[str, Any]]:
+        """Return projected payloads for one query vector."""
+
+
+class VectorUpsertProtocol(Protocol):
+    """Initialize and write an embedded movie collection."""
+
+    def ensure_collection(self) -> None:
+        """Ensure the target collection has the expected vector shape."""
+
+    def upsert_batch(self, points: list[models.PointStruct]) -> None:
+        """Persist one batch of already embedded points."""
 
 
 class MovieRetrieverProtocol(Protocol):

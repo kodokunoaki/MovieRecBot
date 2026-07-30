@@ -13,7 +13,8 @@ from app.build_documents import (
 from app.core.config import settings
 from app.embedding_client import EmbeddingClientProtocol, FastEmbedClient
 from app.load_dump import load_dump
-from app.vector_store import QdrantStore, VectorStoreProtocol
+from shared.app.protocols import VectorUpsertProtocol
+from shared.app.qdrant_store import QdrantStore
 
 
 class IngestionPipeline:
@@ -22,7 +23,7 @@ class IngestionPipeline:
     def __init__(
         self,
         embedding_client: EmbeddingClientProtocol,
-        vector_store: VectorStoreProtocol,
+        vector_store: VectorUpsertProtocol,
         batch_size: int,
     ) -> None:
         self._embedding_client = embedding_client

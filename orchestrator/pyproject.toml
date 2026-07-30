@@ -9,7 +9,6 @@ dependencies = [
     "httpx>=0.28.1",
     "movie-rec-shared",
     "pydantic-settings>=2.7.0",
-    "qdrant-client>=1.18.0",
     "uvicorn>=0.34.0",
 ]
 

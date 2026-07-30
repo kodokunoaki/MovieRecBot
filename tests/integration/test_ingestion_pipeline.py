@@ -11,7 +11,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "ingestion"))
 
 from app.embedding_client import FastEmbedClient  # noqa: E402
 from app.embed_and_upsert import IngestionPipeline, run_ingestion  # noqa: E402
-from app.vector_store import QdrantStore  # noqa: E402
+from shared.app.qdrant_store import QdrantStore  # noqa: E402
 
 FIXTURE_PATH = PROJECT_ROOT / "tests" / "fixtures" / "sample_movies.csv"
 COLLECTION_NAME = "movies_integration_test"

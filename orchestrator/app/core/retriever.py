@@ -2,36 +2,10 @@
 
 from typing import Any
 
-from qdrant_client import QdrantClient
-
-from shared.app.protocols import EmbeddingClientProtocol, VectorStoreProtocol
+from shared.app.protocols import EmbeddingClientProtocol, VectorSearchProtocol
 from shared.app.schemas import MovieCard
 
-COLLECTION_NAME = "movies"
 MOVIE_CARD_PAYLOAD_FIELDS = ["tmdb_id", "title", "release_year"]
-
-
-class QdrantVectorStore(VectorStoreProtocol):
-    """Concrete Qdrant search adapter for the movie collection."""
-
-    def __init__(
-        self,
-        qdrant_url: str,
-        collection_name: str = COLLECTION_NAME,
-    ) -> None:
-        self._client = QdrantClient(url=qdrant_url)
-        self._collection_name = collection_name
-
-    def search(self, vector: list[float], limit: int) -> list[MovieCard]:
-        """Run an unfiltered nearest-neighbour search in Qdrant."""
-        response = self._client.query_points(
-            collection_name=self._collection_name,
-            query=vector,
-            limit=limit,
-            with_payload=MOVIE_CARD_PAYLOAD_FIELDS,
-            with_vectors=False,
-        )
-        return [_movie_card_from_payload(point.payload) for point in response.points]
 
 
 class QdrantRetriever:
@@ -40,7 +14,7 @@ class QdrantRetriever:
     def __init__(
         self,
         embedding_client: EmbeddingClientProtocol,
-        vector_store: VectorStoreProtocol,
+        vector_store: VectorSearchProtocol,
         retrieval_top_k: int,
     ) -> None:
         self._embedding_client = embedding_client
@@ -50,14 +24,16 @@ class QdrantRetriever:
     def retrieve(self, query_text: str) -> list[MovieCard]:
         """Return the configured number of unfiltered vector-search results."""
         vector = self._embedding_client.embed(query_text)
-        return self._vector_store.search(vector, self._retrieval_top_k)
+        payloads = self._vector_store.search(
+            vector,
+            self._retrieval_top_k,
+            MOVIE_CARD_PAYLOAD_FIELDS,
+        )
+        return [_movie_card_from_payload(payload) for payload in payloads]
 
 
-def _movie_card_from_payload(payload: dict[str, Any] | None) -> MovieCard:
+def _movie_card_from_payload(payload: dict[str, Any]) -> MovieCard:
     """Convert the small Qdrant payload projection into a response card."""
-    if payload is None:
-        raise ValueError("Qdrant result did not include a payload")
-
     tmdb_id = payload.get("tmdb_id")
     title = payload.get("title")
     year = payload.get("release_year")

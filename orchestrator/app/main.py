@@ -8,10 +8,11 @@ from fastapi import FastAPI
 
 from app.api.routes import router
 from app.core.config import settings
-from app.core.retriever import QdrantRetriever, QdrantVectorStore
+from app.core.retriever import QdrantRetriever
 from app.embedding_client import FastEmbedClient
 from app.llm_client import LLMClientProtocol, LlamaCppClient
 from shared.app.protocols import MovieRetrieverProtocol
+from shared.app.qdrant_store import QdrantStore
 
 
 @asynccontextmanager
@@ -25,7 +26,7 @@ async def _lifespan(application: FastAPI) -> AsyncGenerator[None]:
         )
     if not hasattr(application.state, "movie_retriever"):
         embedding_client = FastEmbedClient(settings.embedding_model_name)
-        vector_store = QdrantVectorStore(settings.qdrant_url)
+        vector_store = QdrantStore(settings.qdrant_url)
         application.state.movie_retriever = QdrantRetriever(
             embedding_client=embedding_client,
             vector_store=vector_store,

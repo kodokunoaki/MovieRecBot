@@ -826,7 +826,6 @@ dependencies = [
     { name = "httpx" },
     { name = "movie-rec-shared" },
     { name = "pydantic-settings" },
-    { name = "qdrant-client" },
     { name = "uvicorn" },
 ]
 
@@ -837,7 +836,6 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "movie-rec-shared", editable = "shared" },
     { name = "pydantic-settings", specifier = ">=2.7.0" },
-    { name = "qdrant-client", specifier = ">=1.18.0" },
     { name = "uvicorn", specifier = ">=0.34.0" },
 ]
 
@@ -847,10 +845,14 @@ version = "0.1.0"
 source = { editable = "shared" }
 dependencies = [
     { name = "pydantic" },
+    { name = "qdrant-client" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pydantic", specifier = ">=2.10.0" }]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.10.0" },
+    { name = "qdrant-client", specifier = ">=1.18.0" },
+]
 
 [[package]]
 name = "multidict"

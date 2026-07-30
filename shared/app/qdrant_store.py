@@ -1,6 +1,6 @@
-"""Qdrant persistence for movie embeddings."""
+"""Shared concrete Qdrant adapter for the movie collection."""
 
-from typing import Protocol
+from typing import Any
 
 from qdrant_client import QdrantClient
 from qdrant_client.http import models
@@ -9,18 +9,8 @@ COLLECTION_NAME = "movies"
 VECTOR_SIZE = 384
 
 
-class VectorStoreProtocol(Protocol):
-    """Minimal persistence interface for the ingestion pipeline."""
-
-    def ensure_collection(self) -> None:
-        """Ensure the target collection exists with the expected vector shape."""
-
-    def upsert_batch(self, points: list[models.PointStruct]) -> None:
-        """Persist one batch of already embedded points."""
-
-
 class QdrantStore:
-    """Store movie vectors in an idempotently initialized Qdrant collection."""
+    """Own the Qdrant client used to write and search movie vectors."""
 
     def __init__(
         self,
@@ -31,7 +21,7 @@ class QdrantStore:
         self._collection_name = collection_name
 
     def ensure_collection(self) -> None:
-        """Create the collection once and reject incompatible existing schemas."""
+        """Create the collection once and reject incompatible schemas."""
         if not self._client.collection_exists(self._collection_name):
             self._client.create_collection(
                 collection_name=self._collection_name,
@@ -52,9 +42,25 @@ class QdrantStore:
             )
 
     def upsert_batch(self, points: list[models.PointStruct]) -> None:
-        """Upsert a batch synchronously so the next batch is safe to send."""
+        """Upsert one batch synchronously so the next batch is safe to send."""
         self._client.upsert(
             collection_name=self._collection_name,
             points=points,
             wait=True,
         )
+
+    def search(
+        self,
+        vector: list[float],
+        limit: int,
+        payload_fields: list[str],
+    ) -> list[dict[str, Any]]:
+        """Return projected payloads from an unfiltered nearest-neighbour query."""
+        response = self._client.query_points(
+            collection_name=self._collection_name,
+            query=vector,
+            limit=limit,
+            with_payload=payload_fields,
+            with_vectors=False,
+        )
+        return [dict(point.payload or {}) for point in response.points]
