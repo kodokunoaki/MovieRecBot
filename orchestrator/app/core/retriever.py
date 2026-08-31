@@ -23,7 +23,7 @@ class QdrantRetriever:
 
     def retrieve(self, query_text: str) -> list[MovieCard]:
         """Return the configured number of unfiltered vector-search results."""
-        vector = self._embedding_client.embed(query_text)
+        vector = self._embedding_client.embed(f"query: {query_text}")
         payloads = self._vector_store.search(
             vector,
             self._retrieval_top_k,

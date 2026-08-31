@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     tmdb_dump_path: Path = DEFAULT_DUMP_PATH
-    embedding_model_name: str = "BAAI/bge-small-en-v1.5"
+    embedding_model_name: str = "intfloat/multilingual-e5-small"
     qdrant_url: str = "http://qdrant:6333"
     movie_ingestion_limit: int = Field(default=50000, gt=0)
     ingestion_batch_size: int = Field(default=64, gt=0)

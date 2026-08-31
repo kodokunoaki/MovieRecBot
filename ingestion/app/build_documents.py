@@ -111,6 +111,7 @@ def _build_document(row: RawMovieRow) -> MovieDocument | None:
     genres = _list_value(row, "genres")
     keywords = _list_value(row, "keywords")
     text = (
+        "passage: "
         f"Фильм: {title}. Жанр: {', '.join(genres)}. О чём: {overview}. "
         f"Темы: {', '.join(keywords)}."
     )

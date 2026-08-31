@@ -805,6 +805,7 @@ version = "0.1.0"
 source = { editable = "ingestion" }
 dependencies = [
     { name = "fastembed" },
+    { name = "movie-rec-shared" },
     { name = "pydantic-settings" },
     { name = "qdrant-client" },
 ]
@@ -812,6 +813,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastembed", specifier = ">=0.8.0" },
+    { name = "movie-rec-shared", editable = "shared" },
     { name = "pydantic-settings", specifier = ">=2.14.2" },
     { name = "qdrant-client", specifier = ">=1.18.0" },
 ]

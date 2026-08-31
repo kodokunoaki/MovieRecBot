@@ -58,7 +58,7 @@ def test_retriever_embeds_the_raw_query_and_returns_vector_results() -> None:
 
     movies = retriever.retrieve("покажи что-нибудь фантастическое")
 
-    assert embedding_client.received_text == "покажи что-нибудь фантастическое"
+    assert embedding_client.received_text == "query: покажи что-нибудь фантастическое"
     assert vector_store.received_vector == [0.1, 0.2, 0.3]
     assert vector_store.received_limit == 5
     assert movies == [MovieCard(tmdb_id=62, title="2001: A Space Odyssey", year=1968)]

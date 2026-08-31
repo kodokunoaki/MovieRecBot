@@ -52,7 +52,7 @@ def test_build_documents_uses_the_documented_text_and_payload_shape() -> None:
     document = build_documents([_row()], ingestion_limit=5)[0]
 
     assert document.text == (
-        "Фильм: Space Film. Жанр: Science Fiction, Adventure. О чём: "
+        "passage: Фильм: Space Film. Жанр: Science Fiction, Adventure. О чём: "
         "A detailed overview that is long enough to retain.. Темы: space, journey."
     )
     assert document.payload == {

@@ -21,7 +21,7 @@ QDRANT_URL = "http://127.0.0.1:6333"
 @pytest.mark.integration
 def test_ingestion_pipeline_populates_and_searches_qdrant() -> None:
     """A small real CSV becomes searchable points in a real Qdrant collection."""
-    embedding_client = FastEmbedClient("BAAI/bge-small-en-v1.5")
+    embedding_client = FastEmbedClient("intfloat/multilingual-e5-small")
     vector_store = QdrantStore(QDRANT_URL, collection_name=COLLECTION_NAME)
     pipeline = IngestionPipeline(embedding_client, vector_store, batch_size=4)
 
