@@ -4,7 +4,7 @@ from typing import Any, Protocol
 
 from qdrant_client.http import models
 
-from shared.app.schemas import MovieCard
+from shared.app.schemas import Intent, MovieCandidate
 
 
 class EmbeddingClientProtocol(Protocol):
@@ -22,8 +22,9 @@ class VectorSearchProtocol(Protocol):
         vector: list[float],
         limit: int,
         payload_fields: list[str],
+        query_filter: models.Filter | None = None,
     ) -> list[dict[str, Any]]:
-        """Return projected payloads for one query vector."""
+        """Return projected payloads for one query vector and optional filter."""
 
 
 class VectorUpsertProtocol(Protocol):
@@ -37,7 +38,7 @@ class VectorUpsertProtocol(Protocol):
 
 
 class MovieRetrieverProtocol(Protocol):
-    """Retrieve movie cards from a user's raw message."""
+    """Retrieve compact movie candidates for a structured search intent."""
 
-    def retrieve(self, query_text: str) -> list[MovieCard]:
-        """Return movie candidates for the supplied text."""
+    def retrieve(self, intent: Intent) -> list[MovieCandidate]:
+        """Return movie candidates for the supplied validated intent."""

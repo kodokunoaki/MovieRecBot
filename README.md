@@ -16,12 +16,14 @@ via llama.cpp) and RAG over a movie catalog stored in Qdrant.
 You can send the orchestrator a movie request (for example, "something
 atmospheric like Dune"), and it currently:
 
-1. Produces a raw passthrough reply with the local LLM
-2. Independently embeds the raw message and returns the five nearest movies
-   from Qdrant
+1. Extracts a validated structured intent with the local LLM
+2. Embeds descriptive intent prose and retrieves Qdrant candidates with genre
+   and runtime filters, broadening the search when a filter is too narrow
+3. Produces a structured recommendation reply and per-movie reasons from only
+   those candidates
 
-Intent parsing, structured filters, recommendation reasoning, and remembered
-history are planned for later phases.
+Conversation history and remembered movie feedback are planned for a later
+phase.
 
 ---
 
@@ -30,7 +32,7 @@ history are planned for later phases.
 | Service        | What it does                                            |
 |----------------|-----------------------------------------------------------|
 | `bot`          | Telegram interface (aiogram)                                |
-| `orchestrator` | FastAPI service: LLM passthrough and vector retrieval |
+| `orchestrator` | FastAPI service: intent extraction, retrieval, and recommendations |
 | `llm_server`   | llama.cpp server running Qwen2.5-3B-Instruct GGUF             |
 | `ingestion`    | One-time load of the TMDB CSV snapshot into Qdrant            |
 | `qdrant`       | Vector store for the movie catalog                            |
@@ -103,8 +105,9 @@ full, current list. Key ones:
 | `LLM_BASE_URL` | OpenAI-compatible llama.cpp URL used by the orchestrator |
 | `LLM_API_KEY` | API key sent by the orchestrator (not required by default llama.cpp) |
 | `LLM_REQUEST_TIMEOUT_SECONDS` | Timeout for one orchestrator-to-LLM request |
+| `HF_TOKEN` | Optional Hugging Face token used when downloading embedding model files |
 | `QDRANT_URL` | Qdrant URL used by the orchestrator and ingestion service |
-| `RETRIEVAL_TOP_K` | Number of raw vector-search movie cards to return |
+| `RETRIEVAL_TOP_K` | Number of vector-search candidates considered per request |
 | `MODEL_REPO` / `MODEL_FILE` | Which GGUF model to pull from Hugging Face |
 | `LLM_CONTEXT_SIZE` | Context window for the LLM server |
 | `LLM_GPU_LAYERS` | Number of layers offloaded to GPU |

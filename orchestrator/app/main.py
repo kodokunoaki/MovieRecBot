@@ -8,6 +8,8 @@ from fastapi import FastAPI
 
 from app.api.routes import router
 from app.core.config import settings
+from app.core.intent_extractor import IntentExtractor
+from app.core.recommender import Recommender
 from app.core.retriever import QdrantRetriever
 from app.embedding_client import FastEmbedClient
 from app.llm_client import LLMClientProtocol, LlamaCppClient
@@ -24,6 +26,12 @@ async def _lifespan(application: FastAPI) -> AsyncGenerator[None]:
             api_key=settings.llm_api_key,
             request_timeout_seconds=settings.llm_request_timeout_seconds,
         )
+    if not hasattr(application.state, "intent_extractor"):
+        application.state.intent_extractor = IntentExtractor(
+            application.state.llm_client
+        )
+    if not hasattr(application.state, "recommender"):
+        application.state.recommender = Recommender(application.state.llm_client)
     if not hasattr(application.state, "movie_retriever"):
         embedding_client = FastEmbedClient(settings.embedding_model_name)
         vector_store = QdrantStore(settings.qdrant_url)
@@ -38,6 +46,8 @@ async def _lifespan(application: FastAPI) -> AsyncGenerator[None]:
 def create_app(
     llm_client: LLMClientProtocol | None = None,
     movie_retriever: MovieRetrieverProtocol | None = None,
+    intent_extractor: IntentExtractor | None = None,
+    recommender: Recommender | None = None,
 ) -> FastAPI:
     """Create the HTTP app with injected test doubles or startup dependencies."""
     application = FastAPI(lifespan=_lifespan)
@@ -45,6 +55,10 @@ def create_app(
         application.state.llm_client = llm_client
     if movie_retriever is not None:
         application.state.movie_retriever = movie_retriever
+    if intent_extractor is not None:
+        application.state.intent_extractor = intent_extractor
+    if recommender is not None:
+        application.state.recommender = recommender
     application.include_router(router)
     return application
 

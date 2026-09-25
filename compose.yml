@@ -57,10 +57,11 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-not-needed}
       LLM_REQUEST_TIMEOUT_SECONDS: ${LLM_REQUEST_TIMEOUT_SECONDS:-120}
       EMBEDDING_MODEL_NAME: ${EMBEDDING_MODEL_NAME:-intfloat/multilingual-e5-small}
+      HF_TOKEN: ${HF_TOKEN:-}
       QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}
       RETRIEVAL_TOP_K: ${RETRIEVAL_TOP_K:-5}
     volumes:
-      - embedding-model-cache:/root/.cache
+      - embedding-model-cache:/tmp/fastembed_cache
     depends_on:
       qdrant:
         condition: service_started

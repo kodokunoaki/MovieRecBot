@@ -1,6 +1,30 @@
 """Cross-service data schemas."""
 
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+TMDBGenre = Literal[
+    "Action",
+    "Adventure",
+    "Animation",
+    "Comedy",
+    "Crime",
+    "Documentary",
+    "Drama",
+    "Family",
+    "Fantasy",
+    "History",
+    "Horror",
+    "Music",
+    "Mystery",
+    "Romance",
+    "Science Fiction",
+    "TV Movie",
+    "Thriller",
+    "War",
+    "Western",
+]
 
 
 class Ping(BaseModel):
@@ -31,3 +55,25 @@ class ChatResponse(BaseModel):
     reply_text: str
     movie_cards: list[MovieCard] = Field(default_factory=list)
     clarification_needed: bool = False
+
+
+class Intent(BaseModel):
+    """Validated structured search preferences extracted from a user message."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    genres: list[TMDBGenre] = Field(default_factory=list)
+    mood: str = ""
+    similar_to: list[str] = Field(default_factory=list)
+    exclude: list[str] = Field(default_factory=list)
+    max_runtime: int | None = Field(default=None, gt=0)
+    clarification_needed: bool = False
+
+
+class MovieCandidate(BaseModel):
+    """Internal compact representation of a Qdrant retrieval result."""
+
+    tmdb_id: int
+    title: str
+    year: int | None
+    overview: str = ""

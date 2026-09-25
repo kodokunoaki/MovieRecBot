@@ -54,12 +54,14 @@ class QdrantStore:
         vector: list[float],
         limit: int,
         payload_fields: list[str],
+        query_filter: models.Filter | None = None,
     ) -> list[dict[str, Any]]:
-        """Return projected payloads from an unfiltered nearest-neighbour query."""
+        """Return projected payloads from a nearest-neighbour query."""
         response = self._client.query_points(
             collection_name=self._collection_name,
             query=vector,
             limit=limit,
+            query_filter=query_filter,
             with_payload=payload_fields,
             with_vectors=False,
         )
