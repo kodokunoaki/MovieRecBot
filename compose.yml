@@ -75,7 +75,9 @@ services:
       context: .
       dockerfile: bot/Dockerfile
     environment:
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-placeholder-token}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?Set TELEGRAM_BOT_TOKEN to a real token}
+      ORCHESTRATOR_URL: ${ORCHESTRATOR_URL:-http://orchestrator:8000}
+      ORCHESTRATOR_REQUEST_TIMEOUT_SECONDS: ${ORCHESTRATOR_REQUEST_TIMEOUT_SECONDS:-120}
     depends_on:
       orchestrator:
         condition: service_started

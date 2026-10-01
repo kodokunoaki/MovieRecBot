@@ -769,12 +769,16 @@ version = "0.1.0"
 source = { editable = "bot" }
 dependencies = [
     { name = "aiogram" },
+    { name = "httpx" },
+    { name = "movie-rec-shared" },
     { name = "pydantic-settings" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "aiogram", specifier = ">=3.17.0" },
+    { name = "httpx", specifier = ">=0.28.0" },
+    { name = "movie-rec-shared", editable = "shared" },
     { name = "pydantic-settings", specifier = ">=2.7.0" },
 ]
 

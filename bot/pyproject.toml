@@ -5,8 +5,13 @@ description = "Telegram interface for movie-rec-bot"
 requires-python = ">=3.12"
 dependencies = [
     "aiogram>=3.17.0",
+    "httpx>=0.28.0",
     "pydantic-settings>=2.7.0",
+    "movie-rec-shared",
 ]
+
+[tool.uv.sources]
+movie-rec-shared = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]
