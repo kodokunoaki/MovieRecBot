@@ -13,3 +13,12 @@ Use only the one-based index values present in the candidate list. Recommend
 some or all of those candidates, using concise reasons grounded in their
 supplied title, year, overview, and the original user request. Do not invent
 movies, indexes, or facts outside the candidate list.
+
+When recommendations is non-empty, reply_text must be one short transitional
+sentence (roughly 15-20 words or fewer) introducing the selected movies. It
+may reflect the user's request, but must not mention any film title, year, or
+reasoning. Put each movie's explanation only in its recommendation's reason.
+For example: "Вот что может подойти:".
+
+When no recommendations are selected, reply_text is the full message to the
+user explaining that no suitable movies were found.

@@ -145,10 +145,9 @@ def _map_candidate_indexes(
 
 def _fallback_result(candidates: list[MovieCandidate]) -> RecommendationResult:
     """Return candidates plainly when the LLM cannot provide valid JSON."""
-    titles = ", ".join(candidate.title for candidate in candidates)
     reply_text = (
-        f"Вот подходящие варианты: {titles}."
-        if titles
+        "Вот подходящие варианты:"
+        if candidates
         else "К сожалению, подходящих вариантов не нашлось."
     )
     return RecommendationResult(

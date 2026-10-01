@@ -77,16 +77,26 @@ def test_recommender_maps_valid_candidate_indexes() -> None:
 def test_recommender_logs_invalid_replies_before_using_fallback(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Repeated invalid JSON returns titles without invented LLM reasoning."""
+    """Repeated invalid JSON returns a short intro and fallback reasons."""
     client = FakeLLMClient(["not json", "{}"])
     caplog.set_level(logging.DEBUG, logger="app.core.recommender")
 
     result = asyncio.run(Recommender(client).recommend("что посмотреть", _candidates()))
 
-    assert result.reply_text == "Вот подходящие варианты: Dune, Interstellar."
+    assert result.reply_text == "Вот подходящие варианты:"
     assert [(item.tmdb_id, item.reason) for item in result.recommendations] == [
         (438631, "Подходящий вариант из результатов поиска."),
         (157336, "Подходящий вариант из результатов поиска."),
     ]
     assert "not json" in caplog.text
     assert "{}" in caplog.text
+
+
+def test_recommender_keeps_full_reply_when_no_candidates_exist() -> None:
+    """An empty result still explains to the user that nothing was found."""
+    client = FakeLLMClient(["not json", "{}"])
+
+    result = asyncio.run(Recommender(client).recommend("что посмотреть", []))
+
+    assert result.reply_text == "К сожалению, подходящих вариантов не нашлось."
+    assert result.recommendations == []

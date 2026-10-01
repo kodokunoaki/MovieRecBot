@@ -6,7 +6,7 @@ from shared.app.schemas import ChatResponse, MovieCard
 
 
 def format_chat_response(chat_response: ChatResponse) -> str:
-    """Format a response without repeating LLM prose beside its movie cards."""
+    """Format the intro and movie cards as safe Telegram HTML."""
     if chat_response.clarification_needed or not chat_response.movie_cards:
         return escape(chat_response.reply_text)
 
@@ -14,7 +14,7 @@ def format_chat_response(chat_response: ChatResponse) -> str:
         _format_movie_card(index, card)
         for index, card in enumerate(chat_response.movie_cards, start=1)
     )
-    return f"<b>Что посмотреть:</b>\n{cards}"
+    return f"{escape(chat_response.reply_text)}\n\n{cards}"
 
 
 def _format_movie_card(index: int, movie_card: MovieCard) -> str:
