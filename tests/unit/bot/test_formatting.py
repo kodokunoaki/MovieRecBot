@@ -1,15 +1,9 @@
 """Unit tests for Telegram response formatting."""
 
-import sys
-from pathlib import Path
-
-import app
 from shared.app.schemas import ChatResponse, MovieCard
+from tests.service_imports import activate_service_app
 
-PROJECT_ROOT = Path(__file__).parents[3]
-sys.path.insert(0, str(PROJECT_ROOT / "bot"))
-# The orchestrator tests may have imported their own `app` package first.
-app.__path__.append(str(PROJECT_ROOT / "bot" / "app"))
+activate_service_app("bot")
 
 from app.formatting import format_chat_response  # noqa: E402
 

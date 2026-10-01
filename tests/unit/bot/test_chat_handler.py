@@ -1,18 +1,13 @@
 """Unit tests for the ordinary chat handler."""
 
 import asyncio
-import sys
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
-import app
+from tests.service_imports import activate_service_app
 
-PROJECT_ROOT = Path(__file__).parents[3]
-sys.path.insert(0, str(PROJECT_ROOT / "bot"))
-# The orchestrator tests may have imported their own `app` package first.
-app.__path__.append(str(PROJECT_ROOT / "bot" / "app"))
+activate_service_app("bot")
 
 from app.handlers.chat import handle_chat_message  # noqa: E402
 

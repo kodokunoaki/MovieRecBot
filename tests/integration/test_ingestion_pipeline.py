@@ -1,13 +1,13 @@
 """Integration coverage for the offline ingestion pipeline and Qdrant."""
 
-import sys
 from pathlib import Path
 
 import pytest
 from qdrant_client import QdrantClient
+from tests.service_imports import activate_service_app
 
 PROJECT_ROOT = Path(__file__).parents[2]
-sys.path.insert(0, str(PROJECT_ROOT / "ingestion"))
+activate_service_app("ingestion")
 
 from app.embedding_client import FastEmbedClient  # noqa: E402
 from app.embed_and_upsert import IngestionPipeline, run_ingestion  # noqa: E402

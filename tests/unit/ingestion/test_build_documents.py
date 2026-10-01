@@ -1,16 +1,10 @@
 """Unit coverage for pure TMDB document construction."""
 
-import sys
-from pathlib import Path
+from tests.service_imports import activate_service_app
 
-PROJECT_ROOT = Path(__file__).parents[3]
-sys.path.insert(0, str(PROJECT_ROOT / "ingestion"))
+activate_service_app("ingestion")
 
 from app.build_documents import build_documents, select_top_movie_ids  # noqa: E402
-
-for module_name in tuple(sys.modules):
-    if module_name == "app" or module_name.startswith("app."):
-        del sys.modules[module_name]
 
 
 def _row(**overrides: object) -> dict[str, object]:

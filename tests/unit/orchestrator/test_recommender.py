@@ -2,15 +2,10 @@
 
 import asyncio
 import logging
-import sys
-from pathlib import Path
-
 import pytest
+from tests.service_imports import activate_service_app
 
-PROJECT_ROOT = Path(__file__).parents[3]
-ORCHESTRATOR_DIR = PROJECT_ROOT / "orchestrator"
-sys.path.insert(0, str(PROJECT_ROOT))
-sys.path.insert(0, str(ORCHESTRATOR_DIR))
+activate_service_app("orchestrator")
 
 from app.core.recommender import Recommender  # noqa: E402
 from shared.app.schemas import MovieCandidate  # noqa: E402
