@@ -16,6 +16,7 @@ from app.embedding_client import FastEmbedClient
 from app.llm_client import LLMClientProtocol, LlamaCppClient
 from shared.app.protocols import (
     ConversationHistoryProtocol,
+    FeedbackProtocol,
     MovieRetrieverProtocol,
     SeenMoviesProtocol,
 )
@@ -26,18 +27,22 @@ from shared.app.qdrant_store import QdrantStore
 async def _lifespan(application: FastAPI) -> AsyncGenerator[None]:
     """Initialize live dependencies once when the service starts."""
     session_store = None
-    if not hasattr(application.state, "history_store") or not hasattr(
-        application.state, "seen_movies_store"
+    if any(
+        not hasattr(application.state, name)
+        for name in ("history_store", "seen_movies_store", "feedback_store")
     ):
         session_store = RedisSessionStore(
             settings.redis_url,
             settings.session_ttl_seconds,
             settings.history_turn_limit,
+            settings.feedback_limit,
         )
         if not hasattr(application.state, "history_store"):
             application.state.history_store = session_store
         if not hasattr(application.state, "seen_movies_store"):
             application.state.seen_movies_store = session_store
+        if not hasattr(application.state, "feedback_store"):
+            application.state.feedback_store = session_store
     if not hasattr(application.state, "llm_client"):
         application.state.llm_client = LlamaCppClient(
             base_url=settings.llm_base_url,
@@ -73,6 +78,7 @@ def create_app(
     *,
     history_store: ConversationHistoryProtocol | None = None,
     seen_movies_store: SeenMoviesProtocol | None = None,
+    feedback_store: FeedbackProtocol | None = None,
 ) -> FastAPI:
     """Create the HTTP app with injected test doubles or startup dependencies."""
     application = FastAPI(lifespan=_lifespan)
@@ -88,6 +94,8 @@ def create_app(
         application.state.history_store = history_store
     if seen_movies_store is not None:
         application.state.seen_movies_store = seen_movies_store
+    if feedback_store is not None:
+        application.state.feedback_store = feedback_store
     application.include_router(router)
     return application
 

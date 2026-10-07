@@ -16,9 +16,10 @@ via llama.cpp) and RAG over a movie catalog stored in Qdrant.
 You can send the orchestrator a movie request (for example, "something
 atmospheric like Dune"), and it currently:
 
-1. Loads recent conversation turns and shown movie IDs from Redis
+1. Loads recent conversation turns, shown movie IDs, and feedback from Redis
 2. Extracts a validated structured intent with the local LLM, carrying prior
-   preferences into follow-up messages
+   preferences into follow-up messages and considering relevant likes/dislikes
+   as soft stylistic context
 3. Embeds descriptive intent prose and retrieves Qdrant candidates with genre,
    runtime, and explicit rating filters, excluding already shown movies even
    when preference filters are relaxed
@@ -27,7 +28,10 @@ atmospheric like Dune"), and it currently:
 5. Saves the user message and intent, plus the IDs of cards actually shown
 
 Sessions retain five recent turns by default and expire after 24 hours of
-inactivity. Like/dislike feedback is planned for Phase 7b.
+inactivity. Each movie has 👍/👎 buttons with a confirmation toast. Redis keeps
+the ten most recent movie reactions by default; changing a reaction replaces
+the previous one. Feedback nudges relevant follow-ups without adding retrieval
+filters or a permanent profile.
 
 ---
 
@@ -40,7 +44,7 @@ inactivity. Like/dislike feedback is planned for Phase 7b.
 | `llm_server`   | llama.cpp server running Qwen2.5-3B-Instruct GGUF             |
 | `ingestion`    | One-time load of the TMDB CSV snapshot into Qdrant            |
 | `qdrant`       | Vector store for the movie catalog                            |
-| `redis`        | Conversation history and shown-movie tracking                 |
+| `redis`        | Conversation history, shown movies, and temporary feedback                 |
 
 ---
 
@@ -115,6 +119,7 @@ full, current list. Key ones:
 | `REDIS_URL` | Redis connection URL for orchestrator sessions |
 | `SESSION_TTL_SECONDS` | Session inactivity expiry, default 86400 seconds |
 | `HISTORY_TURN_LIMIT` | Maximum saved and prompted conversation turns, default 5 |
+| `FEEDBACK_LIMIT` | Maximum saved and prompted movie reactions, default 10 |
 | `MODEL_REPO` / `MODEL_FILE` | Which GGUF model to pull from Hugging Face |
 | `LLM_CONTEXT_SIZE` | Context window for the LLM server |
 | `LLM_GPU_LAYERS` | Number of layers offloaded to GPU |

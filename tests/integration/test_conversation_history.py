@@ -60,7 +60,7 @@ def _chat(user_id: str, message: str) -> ChatResponse:
 
 async def _turns(user_id: str) -> list[Turn]:
     """Read exactly the lean history stored by the running orchestrator."""
-    store = RedisSessionStore("redis://127.0.0.1:6379", 86400, 5)
+    store = RedisSessionStore("redis://127.0.0.1:6379", 86400, 5, 10)
     try:
         return await store.get_recent_turns(user_id, 5)
     finally:

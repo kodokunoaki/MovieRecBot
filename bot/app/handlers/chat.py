@@ -8,6 +8,7 @@ from aiogram.enums import ChatAction, ParseMode
 from aiogram.types import Message
 
 from app.formatting import format_chat_response
+from app.keyboards import feedback_keyboard
 from app.orchestrator_client import OrchestratorClientProtocol
 
 LOGGER = logging.getLogger(__name__)
@@ -37,4 +38,8 @@ async def handle_chat_message(
         await message.answer("Что-то пошло не так. Попробуйте ещё раз чуть позже.")
         return
 
-    await message.answer(format_chat_response(response), parse_mode=ParseMode.HTML)
+    await message.answer(
+        format_chat_response(response),
+        parse_mode=ParseMode.HTML,
+        reply_markup=feedback_keyboard(response),
+    )

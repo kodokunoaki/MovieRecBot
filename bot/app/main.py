@@ -7,6 +7,7 @@ from aiogram import Bot, Dispatcher
 
 from app.core.config import settings
 from app.handlers.chat import router as chat_router
+from app.handlers.feedback import router as feedback_router
 from app.handlers.start import router as start_router
 from app.orchestrator_client import HttpOrchestratorClient, OrchestratorClientProtocol
 
@@ -18,6 +19,7 @@ def create_dispatcher(orchestrator_client: OrchestratorClientProtocol) -> Dispat
     dispatcher = Dispatcher(orchestrator_client=orchestrator_client)
     dispatcher.include_router(start_router)
     dispatcher.include_router(chat_router)
+    dispatcher.include_router(feedback_router)
     return dispatcher
 
 

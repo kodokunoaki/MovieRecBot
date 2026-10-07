@@ -1,13 +1,16 @@
 """LLM-backed extraction and validation of structured movie-search intent."""
 
 import json
+import logging
 import re
 from importlib.resources import files
 
 from pydantic import ValidationError
 
 from app.llm_client import LLMClientProtocol
-from shared.app.schemas import Intent, Turn
+from shared.app.schemas import FeedbackEntry, Intent, Turn
+
+LOGGER = logging.getLogger(__name__)
 
 CLARIFYING_QUESTION = "Что вам хочется посмотреть: жанр, настроение или пример фильма?"
 _CORRECTIVE_SYSTEM_MESSAGE = (
@@ -51,7 +54,10 @@ class IntentExtractor:
         self._system_prompt = _load_prompt("intent_extraction.txt")
 
     async def extract(
-        self, user_message: str, recent_turns: list[Turn] | None = None
+        self,
+        user_message: str,
+        recent_turns: list[Turn] | None = None,
+        recent_feedback: list[FeedbackEntry] | None = None,
     ) -> Intent:
         """Extract an intent or return a safe clarification fallback."""
         turns = recent_turns or []
@@ -63,13 +69,19 @@ class IntentExtractor:
             ),
             Intent(),
         )
-        context = json.dumps(
-            {
-                "recent_turns": [turn.model_dump() for turn in turns],
-                "current_message": user_message,
-            },
-            ensure_ascii=False,
-        )
+        context_data = {
+            "recent_turns": [turn.model_dump() for turn in turns],
+            "current_message": user_message,
+        }
+        if recent_feedback:
+            context_data["recent_feedback"] = [
+                entry.model_dump(mode="json") for entry in recent_feedback
+            ]
+            LOGGER.debug(
+                "Intent prompt recent_feedback: %s",
+                json.dumps(context_data["recent_feedback"], ensure_ascii=False),
+            )
+        context = json.dumps(context_data, ensure_ascii=False)
         for system_message in (self._system_prompt, self._retry_system_prompt):
             response = await self._llm_client.complete(context, system_message)
             try:

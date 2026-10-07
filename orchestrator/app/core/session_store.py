@@ -1,19 +1,25 @@
 """Redis-backed bounded conversation history and shown-movie identifiers."""
 
 from redis.asyncio import Redis
+from redis.exceptions import WatchError
 
-from shared.app.schemas import Turn
+from shared.app.schemas import FeedbackEntry, Turn
 
 
 class RedisSessionStore:
-    """Implement the separate history and seen-movie interfaces in one store."""
+    """Implement separate history, seen-movie, and feedback interfaces."""
 
     def __init__(
-        self, redis_url: str, session_ttl_seconds: int, history_turn_limit: int
+        self,
+        redis_url: str,
+        session_ttl_seconds: int,
+        history_turn_limit: int,
+        feedback_limit: int,
     ) -> None:
         self._client = Redis.from_url(redis_url, decode_responses=True)
         self._ttl = session_ttl_seconds
         self._turn_limit = history_turn_limit
+        self._feedback_limit = feedback_limit
 
     async def get_recent_turns(self, user_id: str, limit: int) -> list[Turn]:
         """Read up to the requested number of turns, oldest first."""
@@ -33,6 +39,7 @@ class RedisSessionStore:
             pipeline.ltrim(history_key, -self._turn_limit, -1)
             pipeline.expire(history_key, self._ttl)
             pipeline.expire(seen_key, self._ttl)
+            pipeline.expire(_feedback_key(user_id), self._ttl)
             await pipeline.execute()
 
     async def get_seen_movie_ids(self, user_id: str) -> set[int]:
@@ -48,7 +55,47 @@ class RedisSessionStore:
                 pipeline.sadd(seen_key, *movie_ids)
             pipeline.expire(history_key, self._ttl)
             pipeline.expire(seen_key, self._ttl)
+            pipeline.expire(_feedback_key(user_id), self._ttl)
             await pipeline.execute()
+
+    async def record_feedback(self, user_id: str, entry: FeedbackEntry) -> None:
+        """Atomically replace a reaction, trim the list, and renew session expiry."""
+        feedback_key = _feedback_key(user_id)
+        while True:
+            async with self._client.pipeline(transaction=True) as pipeline:
+                try:
+                    await pipeline.watch(feedback_key)
+                    values = await pipeline.lrange(feedback_key, 0, -1)
+                    entries = [FeedbackEntry.model_validate_json(v) for v in values]
+                    entries = [e for e in entries if e.tmdb_id != entry.tmdb_id]
+                    entries.append(entry)
+                    pipeline.multi()
+                    pipeline.delete(feedback_key)
+                    pipeline.rpush(
+                        feedback_key,
+                        *[
+                            e.model_dump_json()
+                            for e in entries[-self._feedback_limit :]
+                        ],
+                    )
+                    for key in (*_session_keys(user_id), feedback_key):
+                        pipeline.expire(key, self._ttl)
+                    await pipeline.execute()
+                    return
+                except WatchError:
+                    # Another tap changed this user's list; reread before replacing.
+                    continue
+
+    async def get_recent_feedback(
+        self, user_id: str, limit: int
+    ) -> list[FeedbackEntry]:
+        """Read bounded feedback, oldest first, using the shared schema."""
+        if limit <= 0:
+            return []
+        values = await self._client.lrange(
+            _feedback_key(user_id), -min(limit, self._feedback_limit), -1
+        )
+        return [FeedbackEntry.model_validate_json(value) for value in values]
 
     async def close(self) -> None:
         """Release the Redis connection pool on application shutdown."""
@@ -58,3 +105,8 @@ class RedisSessionStore:
 def _session_keys(user_id: str) -> tuple[str, str]:
     """Use distinct per-user list and set keys with one shared inactivity TTL."""
     return f"session:{user_id}:history", f"session:{user_id}:seen"
+
+
+def _feedback_key(user_id: str) -> str:
+    """Keep temporary reactions alongside the other session keys."""
+    return f"session:{user_id}:feedback"

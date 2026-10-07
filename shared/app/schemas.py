@@ -1,5 +1,6 @@
 """Cross-service data schemas."""
 
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -38,6 +39,33 @@ class ChatRequest(BaseModel):
 
     user_id: str
     message: str
+
+
+class Feedback(StrEnum):
+    """The two supported reactions to a recommended movie."""
+
+    LIKE = "like"
+    DISLIKE = "dislike"
+
+
+class FeedbackEntry(BaseModel):
+    """Lean session feedback, also used as soft intent-extraction context."""
+
+    tmdb_id: int = Field(gt=0, le=2**63 - 1)
+    title: str = Field(min_length=1)
+    feedback: Feedback
+
+
+class FeedbackRequest(FeedbackEntry):
+    """A bot reaction sent to the orchestrator."""
+
+    user_id: str = Field(min_length=1)
+
+
+class FeedbackResponse(BaseModel):
+    """Acknowledgement that session feedback was stored."""
+
+    status: Literal["ok"] = "ok"
 
 
 class MovieCard(BaseModel):

@@ -10,6 +10,7 @@ from tests.service_imports import activate_service_app
 activate_service_app("bot")
 
 from app.handlers.chat import handle_chat_message  # noqa: E402
+from shared.app.schemas import ChatResponse, MovieCard  # noqa: E402
 
 
 class TimeoutOrchestratorClient:
@@ -36,3 +37,25 @@ def test_chat_handler_replies_after_an_orchestrator_timeout() -> None:
     message.answer.assert_awaited_once_with(
         "Что-то пошло не так. Попробуйте ещё раз чуть позже."
     )
+
+
+def test_chat_handler_attaches_feedback_to_movie_cards() -> None:
+    """The sent recommendation contains the button pair for its movie."""
+    response = ChatResponse(
+        reply_text="Вариант",
+        movie_cards=[MovieCard(tmdb_id=1, title="Moon", year=2009)],
+    )
+    client = SimpleNamespace(chat=AsyncMock(return_value=response))
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=42),
+        text="Фантастику",
+        bot=SimpleNamespace(send_chat_action=AsyncMock()),
+        chat=SimpleNamespace(id=42),
+        answer=AsyncMock(),
+    )
+    asyncio.run(handle_chat_message(message, client))
+    markup = message.answer.call_args.kwargs["reply_markup"]
+    assert [b.callback_data for b in markup.inline_keyboard[0]] == [
+        "fb:1:like",
+        "fb:1:dislike",
+    ]

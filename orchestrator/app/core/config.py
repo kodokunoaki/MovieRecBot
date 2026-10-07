@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     redis_url: str = "redis://redis:6379"
     session_ttl_seconds: int = Field(default=86400, gt=0)
     history_turn_limit: int = Field(default=5, gt=0)
+    feedback_limit: int = Field(default=10, gt=0)
 
 
 settings = Settings()

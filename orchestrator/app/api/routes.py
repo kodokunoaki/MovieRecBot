@@ -9,10 +9,19 @@ from app.core.intent_extractor import CLARIFYING_QUESTION, IntentExtractor
 from app.core.recommender import Recommender
 from shared.app.protocols import (
     ConversationHistoryProtocol,
+    FeedbackProtocol,
     MovieRetrieverProtocol,
     SeenMoviesProtocol,
 )
-from shared.app.schemas import ChatRequest, ChatResponse, MovieCard, Turn
+from shared.app.schemas import (
+    ChatRequest,
+    ChatResponse,
+    FeedbackEntry,
+    FeedbackRequest,
+    FeedbackResponse,
+    MovieCard,
+    Turn,
+)
 
 router = APIRouter()
 
@@ -42,6 +51,28 @@ async def get_seen_movies_store(request: Request) -> SeenMoviesProtocol:
     return cast(SeenMoviesProtocol, request.app.state.seen_movies_store)
 
 
+async def get_feedback_store(request: Request) -> FeedbackProtocol:
+    """Provide only the session-feedback interface."""
+    return cast(FeedbackProtocol, request.app.state.feedback_store)
+
+
+@router.post("/feedback", response_model=FeedbackResponse)
+async def feedback(
+    feedback_request: FeedbackRequest,
+    feedback_store: Annotated[FeedbackProtocol, Depends(get_feedback_store)],
+) -> FeedbackResponse:
+    """Remember a validated reaction for this conversation."""
+    await feedback_store.record_feedback(
+        feedback_request.user_id,
+        FeedbackEntry(
+            tmdb_id=feedback_request.tmdb_id,
+            title=feedback_request.title,
+            feedback=feedback_request.feedback,
+        ),
+    )
+    return FeedbackResponse()
+
+
 @router.post("/chat", response_model=ChatResponse)
 async def chat(
     chat_request: ChatRequest,
@@ -51,13 +82,20 @@ async def chat(
     *,
     history_store: Annotated[ConversationHistoryProtocol, Depends(get_history_store)],
     seen_movies_store: Annotated[SeenMoviesProtocol, Depends(get_seen_movies_store)],
+    feedback_store: Annotated[FeedbackProtocol, Depends(get_feedback_store)],
 ) -> ChatResponse:
     """Extract intent, retrieve filtered candidates, and recommend them."""
     recent_turns = await history_store.get_recent_turns(
         chat_request.user_id, settings.history_turn_limit
     )
     seen_movie_ids = await seen_movies_store.get_seen_movie_ids(chat_request.user_id)
-    intent = await intent_extractor.extract(chat_request.message, recent_turns)
+    intent = await intent_extractor.extract(
+        chat_request.message,
+        recent_turns,
+        recent_feedback=await feedback_store.get_recent_feedback(
+            chat_request.user_id, settings.feedback_limit
+        ),
+    )
     if intent.clarification_needed:
         await history_store.append_turn(
             chat_request.user_id, Turn(user_message=chat_request.message, intent=intent)

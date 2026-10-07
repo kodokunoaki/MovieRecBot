@@ -4,7 +4,7 @@ from typing import Any, Protocol
 
 from qdrant_client.http import models
 
-from shared.app.schemas import Intent, MovieCandidate, Turn
+from shared.app.schemas import FeedbackEntry, Intent, MovieCandidate, Turn
 
 
 class EmbeddingClientProtocol(Protocol):
@@ -64,3 +64,15 @@ class SeenMoviesProtocol(Protocol):
 
     async def add_seen_movie_ids(self, user_id: str, movie_ids: list[int]) -> None:
         """Remember the identifiers shown in a response."""
+
+
+class FeedbackProtocol(Protocol):
+    """Record and read bounded, temporary movie reactions."""
+
+    async def record_feedback(self, user_id: str, entry: FeedbackEntry) -> None:
+        """Replace the movie's previous reaction and make it the most recent."""
+
+    async def get_recent_feedback(
+        self, user_id: str, limit: int
+    ) -> list[FeedbackEntry]:
+        """Return recent reactions in chronological order."""
