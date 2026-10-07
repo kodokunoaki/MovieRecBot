@@ -1,6 +1,8 @@
 """Unit tests for LLM intent extraction and validation recovery."""
 
 import asyncio
+import pytest
+from pydantic import ValidationError
 from tests.service_imports import activate_service_app
 
 activate_service_app("orchestrator")
@@ -30,7 +32,7 @@ def test_extract_returns_validated_intent_from_valid_json() -> None:
             (
                 '{"genres":["Science Fiction"],"mood":"atmospheric",'
                 '"similar_to":["Dune"],"exclude":[],"max_runtime":120,'
-                '"clarification_needed":false}'
+                '"min_vote_average":null,"clarification_needed":false}'
             )
         ]
     )
@@ -53,7 +55,8 @@ def test_extract_retries_once_after_invalid_json() -> None:
             "not json",
             (
                 '{"genres":["Drama"],"mood":"quiet","similar_to":[],'
-                '"exclude":[],"max_runtime":null,"clarification_needed":false}'
+                '"exclude":[],"max_runtime":null,"min_vote_average":null,'
+                '"clarification_needed":false}'
             ),
         ]
     )
@@ -82,7 +85,8 @@ def test_extract_clarifies_a_known_signal_free_request() -> None:
         [
             (
                 '{"genres":["Romance"],"mood":"","similar_to":[],'
-                '"exclude":[],"max_runtime":null,"clarification_needed":false}'
+                '"exclude":[],"max_runtime":null,"min_vote_average":null,'
+                '"clarification_needed":false}'
             )
         ]
     )
@@ -90,3 +94,48 @@ def test_extract_clarifies_a_known_signal_free_request() -> None:
     intent = asyncio.run(IntentExtractor(client).extract("посоветуй что-нибудь"))
 
     assert intent.clarification_needed is True
+
+
+def test_extract_sets_explicit_minimum_rating() -> None:
+    """A numeric user rating is retained as a validated hard filter."""
+    client = FakeLLMClient(
+        [
+            '{"genres":["Science Fiction"],"mood":"","similar_to":[],'
+            '"exclude":[],"max_runtime":null,"min_vote_average":7,'
+            '"clarification_needed":false}'
+        ]
+    )
+
+    intent = asyncio.run(
+        IntentExtractor(client).extract("хочу фантастический фильм с рейтингом выше 7")
+    )
+
+    assert intent.genres == ["Science Fiction"]
+    assert intent.min_vote_average == 7
+    assert len(client.system_messages) == 1
+    assert "explicitly" in client.system_messages[0]
+
+
+def test_extract_keeps_vague_quality_rating_unset() -> None:
+    """A quality adjective clears a rating invented by the LLM."""
+    client = FakeLLMClient(
+        [
+            '{"genres":["Science Fiction"],"mood":"","similar_to":[],'
+            '"exclude":[],"max_runtime":null,"min_vote_average":7,'
+            '"clarification_needed":false}'
+        ]
+    )
+
+    intent = asyncio.run(
+        IntentExtractor(client).extract("хочу хороший фантастический фильм")
+    )
+
+    assert intent.min_vote_average is None
+    assert len(client.system_messages) == 1
+
+
+@pytest.mark.parametrize("rating", [-0.1, 10.1])
+def test_intent_rejects_out_of_range_minimum_rating(rating: float) -> None:
+    """TMDB rating constraints reject values outside its 0–10 scale."""
+    with pytest.raises(ValidationError):
+        Intent(min_vote_average=rating)

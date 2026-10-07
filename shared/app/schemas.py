@@ -67,6 +67,7 @@ class Intent(BaseModel):
     similar_to: list[str] = Field(default_factory=list)
     exclude: list[str] = Field(default_factory=list)
     max_runtime: int | None = Field(default=None, gt=0)
+    min_vote_average: float | None = Field(default=None, ge=0, le=10)
     clarification_needed: bool = False
 
 

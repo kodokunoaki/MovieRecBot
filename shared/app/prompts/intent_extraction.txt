@@ -8,20 +8,28 @@ must match this schema exactly:
   "similar_to": ["movie or reference"],
   "exclude": ["unwanted genre or trait"],
   "max_runtime": integer or null,
+  "min_vote_average": number or null,
   "clarification_needed": boolean
 }
 
-Every response must include all six keys exactly once, including
+Every response must include all seven keys exactly once, including
 clarification_needed. For any specific movie request, set
 clarification_needed to false; do not omit the key. Before replying, verify
-that genres, mood, similar_to, exclude, max_runtime, and
+that genres, mood, similar_to, exclude, max_runtime, min_vote_average, and
 clarification_needed are all present.
 
 genres, similar_to, and exclude must always be JSON arrays. When there is no
 movie reference, use "similar_to": [], never an empty string or null. For
 example, a request for an atmospheric science-fiction movie under 120 minutes
 must use a shape such as:
-{"genres":["Science Fiction"],"mood":"atmospheric","similar_to":[],"exclude":[],"max_runtime":120,"clarification_needed":false}
+{"genres":["Science Fiction"],"mood":"atmospheric","similar_to":[],"exclude":[],"max_runtime":120,"min_vote_average":null,"clarification_needed":false}
+
+Set min_vote_average only when the user explicitly gives a numeric or clearly
+quantifiable minimum rating, such as "с рейтингом выше 7" or "не ниже 7/10".
+Use 7 for either example, so retrieval can require vote_average >= 7. The
+value must be between 0 and 10 inclusive. Do not invent a number for vague
+quality language such as "хорошо оценённый", "хороший", or "качественный".
+Set min_vote_average to null whenever no explicit rating threshold is given.
 
 The only allowed values in genres are these 19 canonical TMDB genres:
 Action, Adventure, Animation, Comedy, Crime, Documentary, Drama, Family,
@@ -36,4 +44,5 @@ Only use a genre from that exact list. Use empty lists and an empty mood when
 the user gives no value for a field. Convert a runtime limit to whole minutes.
 If the message is too vague to extract a useful preference, set
 clarification_needed to true and set genres, mood, similar_to, exclude, and
-max_runtime to empty values ([], "", [], [], null). Otherwise set it to false.
+max_runtime, and min_vote_average to empty values ([], "", [], [], null,
+null). Otherwise set it to false.

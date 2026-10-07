@@ -58,7 +58,7 @@ def _payload(tmdb_id: int, title: str, year: int) -> dict[str, object]:
     }
 
 
-def test_retriever_filters_by_genre_and_runtime_then_broadens_results() -> None:
+def test_retriever_filters_by_genre_runtime_rating_then_broadens_results() -> None:
     """A too-narrow filtered query is retried once without payload filters."""
     embedding_client = FakeEmbeddingClient()
     vector_store = FakeVectorStore()
@@ -70,6 +70,7 @@ def test_retriever_filters_by_genre_and_runtime_then_broadens_results() -> None:
             mood="atmospheric",
             similar_to=["Dune"],
             max_runtime=120,
+            min_vote_average=7,
         )
     )
 
@@ -88,6 +89,10 @@ def test_retriever_filters_by_genre_and_runtime_then_broadens_results() -> None:
         models.FieldCondition(
             key="runtime_minutes",
             range=models.Range(lte=120.0),
+        ),
+        models.FieldCondition(
+            key="vote_average",
+            range=models.Range(gte=7.0),
         ),
     ]
     assert vector_store.calls[1] is None
@@ -111,3 +116,29 @@ def test_retriever_filters_by_genre_and_runtime_then_broadens_results() -> None:
             overview="A compact overview.",
         ),
     ]
+
+
+def test_retriever_skips_rating_filter_when_unset() -> None:
+    """A missing rating preference does not create a Qdrant condition."""
+    vector_store = FakeVectorStore()
+    retriever = QdrantRetriever(FakeEmbeddingClient(), vector_store, 5)
+
+    retriever.retrieve(Intent(genres=["Science Fiction"]))
+
+    assert vector_store.calls[0] == models.Filter(
+        must=[
+            models.FieldCondition(
+                key="genres", match=models.MatchAny(any=["Science Fiction"])
+            )
+        ]
+    )
+
+
+def test_retriever_skips_all_filters_when_no_constraints_are_set() -> None:
+    """A preference-free intent sends no payload filter to Qdrant."""
+    vector_store = FakeVectorStore()
+    retriever = QdrantRetriever(FakeEmbeddingClient(), vector_store, 5)
+
+    retriever.retrieve(Intent())
+
+    assert vector_store.calls == [None]

@@ -64,7 +64,7 @@ def _search_text_from_intent(intent: Intent) -> str:
 
 
 def _filter_from_intent(intent: Intent) -> models.Filter | None:
-    """Build only documented genre and runtime payload filters."""
+    """Build genre, runtime, and minimum-rating payload filters."""
     conditions: list[models.FieldCondition] = []
     if intent.genres:
         conditions.append(
@@ -78,6 +78,13 @@ def _filter_from_intent(intent: Intent) -> models.Filter | None:
             models.FieldCondition(
                 key="runtime_minutes",
                 range=models.Range(lte=float(intent.max_runtime)),
+            )
+        )
+    if intent.min_vote_average is not None:
+        conditions.append(
+            models.FieldCondition(
+                key="vote_average",
+                range=models.Range(gte=intent.min_vote_average),
             )
         )
     if not conditions:

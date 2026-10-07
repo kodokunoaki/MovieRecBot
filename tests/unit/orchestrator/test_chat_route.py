@@ -50,7 +50,7 @@ def test_chat_runs_the_two_stage_pipeline_and_merges_candidate_details() -> None
             (
                 '{"genres":["Science Fiction"],"mood":"atmospheric",'
                 '"similar_to":[],"exclude":[],"max_runtime":120,'
-                '"clarification_needed":false}'
+                '"min_vote_average":null,"clarification_needed":false}'
             ),
             (
                 '{"reply_text":"Попробуйте Дюну.","recommendations":['
@@ -91,7 +91,8 @@ def test_chat_skips_retrieval_and_recommendation_for_a_clarification() -> None:
         [
             (
                 '{"genres":[],"mood":"","similar_to":[],"exclude":[],'
-                '"max_runtime":null,"clarification_needed":true}'
+                '"max_runtime":null,"min_vote_average":null,'
+                '"clarification_needed":true}'
             )
         ]
     )

@@ -1,6 +1,7 @@
 """LLM-backed extraction and validation of structured movie-search intent."""
 
 import json
+import re
 from importlib.resources import files
 
 from pydantic import ValidationError
@@ -20,6 +21,7 @@ _INTENT_FIELDS = frozenset(
         "similar_to",
         "exclude",
         "max_runtime",
+        "min_vote_average",
         "clarification_needed",
     }
 )
@@ -29,6 +31,12 @@ _VAGUE_REQUESTS = {
     "хочу что-нибудь посмотреть",
     "хочу что нибудь посмотреть",
 }
+_RATING_CUE = r"(?:рейтинг\w*|оценк\w*|балл\w*|зв[её]зд\w*|rating|score|stars?)"
+_RATING_QUANTITY = (
+    r"(?:\b(?:10|[0-9])(?:[.,][0-9]+)?\b|"
+    r"\b(?:ноль|один|одна|два|две|три|четыре|пять|шесть|семь|"
+    r"семи|восемь|девять|десять)\b)"
+)
 
 
 class InvalidIntentResponse(ValueError):
@@ -52,6 +60,10 @@ class IntentExtractor:
                 continue
             if _is_too_vague(user_message):
                 return Intent(clarification_needed=True)
+            if intent.min_vote_average is not None and not _has_rating_quantity(
+                user_message
+            ):
+                return intent.model_copy(update={"min_vote_average": None})
             return intent
         return Intent(clarification_needed=True)
 
@@ -80,3 +92,16 @@ def _is_too_vague(user_message: str) -> bool:
     """Recognize examples with no preference despite a valid LLM reply."""
     normalized_message = user_message.lower().strip(" .!?,:;")
     return normalized_message in _VAGUE_REQUESTS
+
+
+def _has_rating_quantity(user_message: str) -> bool:
+    """Require a stated rating quantity before accepting the LLM's number."""
+    message = user_message.lower()
+    near_cue = (
+        rf"{_RATING_CUE}.{{0,30}}{_RATING_QUANTITY}|"
+        rf"{_RATING_QUANTITY}.{{0,30}}{_RATING_CUE}"
+    )
+    return bool(
+        re.search(near_cue, message)
+        or re.search(r"\b(?:10|[0-9])(?:[.,][0-9]+)?\s*/\s*10\b", message)
+    )
