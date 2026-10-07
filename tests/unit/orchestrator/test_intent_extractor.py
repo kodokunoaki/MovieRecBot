@@ -8,7 +8,8 @@ from tests.service_imports import activate_service_app
 activate_service_app("orchestrator")
 
 from app.core.intent_extractor import IntentExtractor  # noqa: E402
-from shared.app.schemas import Intent  # noqa: E402
+from shared.app.schemas import Intent, Turn  # noqa: E402
+from tests.unit.orchestrator.test_session_store import FakeSessionStore  # noqa: E402
 
 
 class FakeLLMClient:
@@ -17,11 +18,13 @@ class FakeLLMClient:
     def __init__(self, responses: list[str]) -> None:
         self._responses = responses
         self.system_messages: list[str | None] = []
+        self.messages: list[str] = []
 
     async def complete(self, message: str, system_message: str | None = None) -> str:
         """Return the next response without using a network connection."""
         assert message
         self.system_messages.append(system_message)
+        self.messages.append(message)
         return self._responses.pop(0)
 
 
@@ -139,3 +142,58 @@ def test_intent_rejects_out_of_range_minimum_rating(rating: float) -> None:
     """TMDB rating constraints reject values outside its 0–10 scale."""
     with pytest.raises(ValidationError):
         Intent(min_vote_average=rating)
+
+
+def test_follow_up_uses_fake_history_and_retains_previous_constraints() -> None:
+    """The prompt includes previous intent and the numeric refinement on retry."""
+    import json
+
+    previous = Turn(
+        user_message="хочу фантастику до 120 минут",
+        intent=Intent(genres=["Science Fiction"], max_runtime=120),
+    )
+    expected = Intent(genres=["Science Fiction"], max_runtime=120, min_vote_average=7)
+    history = FakeSessionStore([previous])
+    client = FakeLLMClient(["invalid", expected.model_dump_json()])
+
+    async def extract() -> Intent:
+        turns = await history.get_recent_turns("alice", 5)
+        return await IntentExtractor(client).extract(
+            "а что-то с рейтингом повыше 7?", turns
+        )
+
+    assert asyncio.run(extract()) == expected
+    assert client.messages[0] == client.messages[1]
+    context = json.loads(client.messages[0])
+    assert context["recent_turns"] == [previous.model_dump()]
+    assert context["current_message"] == "а что-то с рейтингом повыше 7?"
+    assert "merge" in client.system_messages[0]
+
+
+def test_follow_up_preserves_an_existing_explicit_rating() -> None:
+    """A runtime-only refinement does not erase the prior rating constraint."""
+    previous = Turn(
+        user_message="фантастика с рейтингом выше 7",
+        intent=Intent(genres=["Science Fiction"], min_vote_average=7),
+    )
+    expected = previous.intent.model_copy(update={"max_runtime": 90})
+    client = FakeLLMClient([expected.model_dump_json()])
+    result = asyncio.run(
+        IntentExtractor(client).extract("покороче, до 90 минут", [previous])
+    )
+    assert result == expected
+
+
+def test_new_request_can_reset_previous_preferences() -> None:
+    """History does not force genre or rating inheritance for a new request."""
+    previous = Turn(
+        user_message="фантастика с рейтингом выше 7",
+        intent=Intent(genres=["Science Fiction"], min_vote_average=7),
+    )
+    expected = Intent(genres=["Comedy"])
+    result = asyncio.run(
+        IntentExtractor(FakeLLMClient([expected.model_dump_json()])).extract(
+            "теперь хочу комедию, любой рейтинг", [previous]
+        )
+    )
+    assert result == expected

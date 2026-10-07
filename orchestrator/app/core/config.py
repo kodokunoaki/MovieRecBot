@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     embedding_model_name: str = "intfloat/multilingual-e5-small"
     qdrant_url: str = "http://qdrant:6333"
     retrieval_top_k: int = Field(default=5, gt=0)
+    redis_url: str = "redis://redis:6379"
+    session_ttl_seconds: int = Field(default=86400, gt=0)
+    history_turn_limit: int = Field(default=5, gt=0)
 
 
 settings = Settings()

@@ -1,6 +1,7 @@
 """Integration coverage for the live two-stage recommendation flow."""
 
 import asyncio
+from uuid import uuid4
 import httpx
 import pytest
 from qdrant_client import QdrantClient
@@ -34,7 +35,7 @@ def test_chat_returns_reasoned_cards_for_a_specific_request() -> None:
     response = httpx.post(
         "http://localhost:8000/chat",
         json={
-            "user_id": "integration-test",
+            "user_id": f"integration-test-{uuid4().hex}",
             "message": "хочу атмосферное фантастическое кино, не длиннее 2 часов",
         },
         timeout=120.0,
@@ -55,7 +56,10 @@ def test_chat_returns_a_clarification_for_a_vague_request() -> None:
     """The running stack skips retrieval for a request with no useful signal."""
     response = httpx.post(
         "http://localhost:8000/chat",
-        json={"user_id": "integration-test", "message": "посоветуй что-нибудь"},
+        json={
+            "user_id": f"integration-test-{uuid4().hex}",
+            "message": "посоветуй что-нибудь",
+        },
         timeout=120.0,
     )
 
@@ -106,7 +110,7 @@ def test_rating_constrained_chat_returns_only_movies_above_threshold() -> None:
     response = httpx.post(
         "http://localhost:8000/chat",
         json={
-            "user_id": "integration-rating-test",
+            "user_id": f"integration-rating-test-{uuid4().hex}",
             "message": message,
         },
         timeout=120.0,

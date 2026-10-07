@@ -29,22 +29,35 @@ class QdrantRetriever:
         self._vector_store = vector_store
         self._retrieval_top_k = retrieval_top_k
 
-    def retrieve(self, intent: Intent) -> list[MovieCandidate]:
+    def retrieve(
+        self, intent: Intent, seen_movie_ids: set[int] | None = None
+    ) -> list[MovieCandidate]:
         """Return candidates, broadening a too-narrow filtered result once."""
         search_text = _search_text_from_intent(intent)
         vector = self._embedding_client.embed(f"query: {search_text}")
         query_filter = _filter_from_intent(intent)
+        exclusion_filter = _seen_movie_filter(seen_movie_ids or set())
+        if exclusion_filter is not None:
+            if query_filter is None:
+                query_filter = exclusion_filter
+            else:
+                query_filter.must_not = exclusion_filter.must_not
         payloads = self._vector_store.search(
             vector,
             self._retrieval_top_k,
             MOVIE_CANDIDATE_PAYLOAD_FIELDS,
             query_filter,
         )
-        if query_filter is not None and len(payloads) < _MIN_FILTERED_CANDIDATES:
+        if (
+            query_filter is not None
+            and query_filter.must
+            and len(payloads) < _MIN_FILTERED_CANDIDATES
+        ):
             payloads = self._vector_store.search(
                 vector,
                 self._retrieval_top_k,
                 MOVIE_CANDIDATE_PAYLOAD_FIELDS,
+                exclusion_filter,
             )
         return [_movie_candidate_from_payload(payload) for payload in payloads]
 
@@ -90,6 +103,19 @@ def _filter_from_intent(intent: Intent) -> models.Filter | None:
     if not conditions:
         return None
     return models.Filter(must=conditions)
+
+
+def _seen_movie_filter(movie_ids: set[int]) -> models.Filter | None:
+    """Exclude seen payload IDs even when preference filters are relaxed."""
+    if not movie_ids:
+        return None
+    return models.Filter(
+        must_not=[
+            models.FieldCondition(
+                key="tmdb_id", match=models.MatchAny(any=sorted(movie_ids))
+            )
+        ]
+    )
 
 
 def _movie_candidate_from_payload(payload: dict[str, Any]) -> MovieCandidate:

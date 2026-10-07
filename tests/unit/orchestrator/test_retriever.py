@@ -39,13 +39,20 @@ class FakeVectorStore:
         assert limit == 5
         assert payload_fields == ["tmdb_id", "title", "release_year", "overview"]
         self.calls.append(query_filter)
-        if query_filter is not None:
-            return [_payload(62, "2001: A Space Odyssey", 1968)]
-        return [
-            _payload(62, "2001: A Space Odyssey", 1968),
-            _payload(157336, "Interstellar", 2014),
-            _payload(157336, "Interstellar", 2014),
-        ]
+        if query_filter is not None and query_filter.must:
+            payloads = [_payload(62, "2001: A Space Odyssey", 1968)]
+        else:
+            payloads = [
+                _payload(62, "2001: A Space Odyssey", 1968),
+                _payload(157336, "Interstellar", 2014),
+                _payload(157336, "Interstellar", 2014),
+            ]
+        excluded = set()
+        if query_filter is not None and query_filter.must_not:
+            for condition in query_filter.must_not:
+                if isinstance(condition, models.FieldCondition):
+                    excluded.update(condition.match.any)
+        return [payload for payload in payloads if payload["tmdb_id"] not in excluded]
 
 
 def _payload(tmdb_id: int, title: str, year: int) -> dict[str, object]:
@@ -142,3 +149,42 @@ def test_retriever_skips_all_filters_when_no_constraints_are_set() -> None:
     retriever.retrieve(Intent())
 
     assert vector_store.calls == [None]
+
+
+def test_seen_exclusions_survive_preference_filter_fallback() -> None:
+    """Both searches exclude IDs loaded through the narrow seen interface."""
+    import asyncio
+    from tests.unit.orchestrator.test_session_store import FakeSessionStore
+
+    seen_source = FakeSessionStore()
+    seen_source.seen = {62, 999}
+    vector_store = FakeVectorStore()
+    retriever = QdrantRetriever(FakeEmbeddingClient(), vector_store, 5)
+    seen_ids = asyncio.run(seen_source.get_seen_movie_ids("alice"))
+    movies = retriever.retrieve(
+        Intent(genres=["Science Fiction"], min_vote_average=7), seen_ids
+    )
+
+    exclusion = [
+        models.FieldCondition(key="tmdb_id", match=models.MatchAny(any=[62, 999]))
+    ]
+    assert len(vector_store.calls) == 2
+    assert vector_store.calls[0].must
+    assert vector_store.calls[0].must_not == exclusion
+    assert vector_store.calls[1] == models.Filter(must_not=exclusion)
+    assert seen_ids == {62, 999}
+    assert movies
+    assert seen_ids.isdisjoint(movie.tmdb_id for movie in movies)
+
+
+def test_exclusion_only_search_is_not_retried_without_exclusions() -> None:
+    """A sparse exclusion-only search has no preferences to relax."""
+    vector_store = FakeVectorStore()
+    QdrantRetriever(FakeEmbeddingClient(), vector_store, 5).retrieve(Intent(), {62})
+    assert vector_store.calls == [
+        models.Filter(
+            must_not=[
+                models.FieldCondition(key="tmdb_id", match=models.MatchAny(any=[62]))
+            ]
+        )
+    ]

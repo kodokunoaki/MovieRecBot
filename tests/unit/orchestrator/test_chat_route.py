@@ -10,6 +10,7 @@ from app.core.intent_extractor import IntentExtractor  # noqa: E402
 from app.core.recommender import Recommender  # noqa: E402
 from app.main import create_app  # noqa: E402
 from shared.app.schemas import Intent, MovieCandidate  # noqa: E402
+from tests.unit.orchestrator.test_session_store import FakeSessionStore  # noqa: E402
 
 
 class StubLLMClient:
@@ -29,10 +30,14 @@ class StubMovieRetriever:
 
     def __init__(self) -> None:
         self.received_intent: Intent | None = None
+        self.received_seen: set[int] | None = None
 
-    def retrieve(self, intent: Intent) -> list[MovieCandidate]:
+    def retrieve(
+        self, intent: Intent, seen_movie_ids: set[int] | None = None
+    ) -> list[MovieCandidate]:
         """Return a deterministic candidate for the extracted intent."""
         self.received_intent = intent
+        self.received_seen = seen_movie_ids
         return [
             MovieCandidate(
                 tmdb_id=438631,
@@ -59,11 +64,15 @@ def test_chat_runs_the_two_stage_pipeline_and_merges_candidate_details() -> None
         ]
     )
     retriever = StubMovieRetriever()
+    store = FakeSessionStore()
+    store.seen = {62}
     app = create_app(
         llm_client,
         retriever,
         IntentExtractor(llm_client),
         Recommender(llm_client),
+        history_store=store,
+        seen_movies_store=store,
     )
 
     response = asyncio.run(_post_chat(app, "хочу атмосферную фантастику"))
@@ -83,6 +92,13 @@ def test_chat_runs_the_two_stage_pipeline_and_merges_candidate_details() -> None
     }
     assert retriever.received_intent is not None
     assert retriever.received_intent.max_runtime == 120
+    assert retriever.received_seen == {62}
+    assert store.events == ["load_history", "load_seen", "append_turn", "add_seen"]
+    assert store.turns[0].user_message == "хочу атмосферную фантастику"
+    assert store.turns[0].intent == retriever.received_intent
+    assert set(store.turns[0].model_dump()) == {"user_message", "intent"}
+    assert store.shown_batches == [[438631]]
+    assert store.seen == {62, 438631}
 
 
 def test_chat_skips_retrieval_and_recommendation_for_a_clarification() -> None:
@@ -96,11 +112,14 @@ def test_chat_skips_retrieval_and_recommendation_for_a_clarification() -> None:
             )
         ]
     )
+    store = FakeSessionStore()
     app = create_app(
         llm_client,
         RaisingMovieRetriever(),
         IntentExtractor(llm_client),
         Recommender(llm_client),
+        history_store=store,
+        seen_movies_store=store,
     )
 
     response = asyncio.run(_post_chat(app, "посоветуй что-нибудь"))
@@ -108,6 +127,9 @@ def test_chat_skips_retrieval_and_recommendation_for_a_clarification() -> None:
     assert response.status_code == 200
     assert response.json()["clarification_needed"] is True
     assert response.json()["movie_cards"] == []
+    assert store.events == ["load_history", "load_seen", "append_turn"]
+    assert store.turns[0].intent.clarification_needed
+    assert not store.seen
 
 
 async def _post_chat(app: object, message: str) -> httpx.Response:
@@ -123,6 +145,8 @@ async def _post_chat(app: object, message: str) -> httpx.Response:
 class RaisingMovieRetriever:
     """Test double that proves the clarification branch returns before retrieval."""
 
-    def retrieve(self, intent: Intent) -> list[MovieCandidate]:
+    def retrieve(
+        self, intent: Intent, seen_movie_ids: set[int] | None = None
+    ) -> list[MovieCandidate]:
         """Fail if a clarification request incorrectly reaches retrieval."""
         raise AssertionError(f"Retriever was called for {intent}")

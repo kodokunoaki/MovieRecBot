@@ -71,6 +71,13 @@ class Intent(BaseModel):
     clarification_needed: bool = False
 
 
+class Turn(BaseModel):
+    """Minimal conversation context: the request and its validated intent."""
+
+    user_message: str
+    intent: Intent
+
+
 class MovieCandidate(BaseModel):
     """Internal compact representation of a Qdrant retrieval result."""
 

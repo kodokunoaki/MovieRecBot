@@ -4,7 +4,7 @@ from typing import Any, Protocol
 
 from qdrant_client.http import models
 
-from shared.app.schemas import Intent, MovieCandidate
+from shared.app.schemas import Intent, MovieCandidate, Turn
 
 
 class EmbeddingClientProtocol(Protocol):
@@ -40,5 +40,27 @@ class VectorUpsertProtocol(Protocol):
 class MovieRetrieverProtocol(Protocol):
     """Retrieve compact movie candidates for a structured search intent."""
 
-    def retrieve(self, intent: Intent) -> list[MovieCandidate]:
+    def retrieve(
+        self, intent: Intent, seen_movie_ids: set[int] | None = None
+    ) -> list[MovieCandidate]:
         """Return movie candidates for the supplied validated intent."""
+
+
+class ConversationHistoryProtocol(Protocol):
+    """Read and append bounded conversation context."""
+
+    async def get_recent_turns(self, user_id: str, limit: int) -> list[Turn]:
+        """Return recent turns in chronological order."""
+
+    async def append_turn(self, user_id: str, turn: Turn) -> None:
+        """Append one turn while respecting the history bound."""
+
+
+class SeenMoviesProtocol(Protocol):
+    """Remember only movie identifiers actually shown to a user."""
+
+    async def get_seen_movie_ids(self, user_id: str) -> set[int]:
+        """Return previously shown movie identifiers."""
+
+    async def add_seen_movie_ids(self, user_id: str, movie_ids: list[int]) -> None:
+        """Remember the identifiers shown in a response."""

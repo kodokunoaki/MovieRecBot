@@ -7,7 +7,7 @@ from importlib.resources import files
 from pydantic import ValidationError
 
 from app.llm_client import LLMClientProtocol
-from shared.app.schemas import Intent
+from shared.app.schemas import Intent, Turn
 
 CLARIFYING_QUESTION = "Что вам хочется посмотреть: жанр, настроение или пример фильма?"
 _CORRECTIVE_SYSTEM_MESSAGE = (
@@ -50,20 +50,40 @@ class IntentExtractor:
         self._llm_client = llm_client
         self._system_prompt = _load_prompt("intent_extraction.txt")
 
-    async def extract(self, user_message: str) -> Intent:
+    async def extract(
+        self, user_message: str, recent_turns: list[Turn] | None = None
+    ) -> Intent:
         """Extract an intent or return a safe clarification fallback."""
+        turns = recent_turns or []
+        previous_intent = next(
+            (
+                turn.intent
+                for turn in reversed(turns)
+                if not turn.intent.clarification_needed
+            ),
+            Intent(),
+        )
+        context = json.dumps(
+            {
+                "recent_turns": [turn.model_dump() for turn in turns],
+                "current_message": user_message,
+            },
+            ensure_ascii=False,
+        )
         for system_message in (self._system_prompt, self._retry_system_prompt):
-            response = await self._llm_client.complete(user_message, system_message)
+            response = await self._llm_client.complete(context, system_message)
             try:
                 intent = _parse_intent(response)
             except (json.JSONDecodeError, InvalidIntentResponse, ValidationError):
                 continue
-            if _is_too_vague(user_message):
+            if not turns and _is_too_vague(user_message):
                 return Intent(clarification_needed=True)
             if intent.min_vote_average is not None and not _has_rating_quantity(
                 user_message
             ):
-                return intent.model_copy(update={"min_vote_average": None})
+                previous_rating = previous_intent.min_vote_average
+                if intent.min_vote_average != previous_rating:
+                    return intent.model_copy(update={"min_vote_average": None})
             return intent
         return Intent(clarification_needed=True)
 

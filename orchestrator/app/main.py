@@ -11,15 +11,33 @@ from app.core.config import settings
 from app.core.intent_extractor import IntentExtractor
 from app.core.recommender import Recommender
 from app.core.retriever import QdrantRetriever
+from app.core.session_store import RedisSessionStore
 from app.embedding_client import FastEmbedClient
 from app.llm_client import LLMClientProtocol, LlamaCppClient
-from shared.app.protocols import MovieRetrieverProtocol
+from shared.app.protocols import (
+    ConversationHistoryProtocol,
+    MovieRetrieverProtocol,
+    SeenMoviesProtocol,
+)
 from shared.app.qdrant_store import QdrantStore
 
 
 @asynccontextmanager
 async def _lifespan(application: FastAPI) -> AsyncGenerator[None]:
     """Initialize live dependencies once when the service starts."""
+    session_store = None
+    if not hasattr(application.state, "history_store") or not hasattr(
+        application.state, "seen_movies_store"
+    ):
+        session_store = RedisSessionStore(
+            settings.redis_url,
+            settings.session_ttl_seconds,
+            settings.history_turn_limit,
+        )
+        if not hasattr(application.state, "history_store"):
+            application.state.history_store = session_store
+        if not hasattr(application.state, "seen_movies_store"):
+            application.state.seen_movies_store = session_store
     if not hasattr(application.state, "llm_client"):
         application.state.llm_client = LlamaCppClient(
             base_url=settings.llm_base_url,
@@ -40,7 +58,11 @@ async def _lifespan(application: FastAPI) -> AsyncGenerator[None]:
             vector_store=vector_store,
             retrieval_top_k=settings.retrieval_top_k,
         )
-    yield
+    try:
+        yield
+    finally:
+        if session_store is not None:
+            await session_store.close()
 
 
 def create_app(
@@ -48,6 +70,9 @@ def create_app(
     movie_retriever: MovieRetrieverProtocol | None = None,
     intent_extractor: IntentExtractor | None = None,
     recommender: Recommender | None = None,
+    *,
+    history_store: ConversationHistoryProtocol | None = None,
+    seen_movies_store: SeenMoviesProtocol | None = None,
 ) -> FastAPI:
     """Create the HTTP app with injected test doubles or startup dependencies."""
     application = FastAPI(lifespan=_lifespan)
@@ -59,6 +84,10 @@ def create_app(
         application.state.intent_extractor = intent_extractor
     if recommender is not None:
         application.state.recommender = recommender
+    if history_store is not None:
+        application.state.history_store = history_store
+    if seen_movies_store is not None:
+        application.state.seen_movies_store = seen_movies_store
     application.include_router(router)
     return application
 

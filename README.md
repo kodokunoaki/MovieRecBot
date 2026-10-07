@@ -16,14 +16,18 @@ via llama.cpp) and RAG over a movie catalog stored in Qdrant.
 You can send the orchestrator a movie request (for example, "something
 atmospheric like Dune"), and it currently:
 
-1. Extracts a validated structured intent with the local LLM
-2. Embeds descriptive intent prose and retrieves Qdrant candidates with genre
-   and runtime filters, broadening the search when a filter is too narrow
-3. Produces a structured recommendation reply and per-movie reasons from only
+1. Loads recent conversation turns and shown movie IDs from Redis
+2. Extracts a validated structured intent with the local LLM, carrying prior
+   preferences into follow-up messages
+3. Embeds descriptive intent prose and retrieves Qdrant candidates with genre,
+   runtime, and explicit rating filters, excluding already shown movies even
+   when preference filters are relaxed
+4. Produces a structured recommendation reply and per-movie reasons from only
    those candidates
+5. Saves the user message and intent, plus the IDs of cards actually shown
 
-Conversation history and remembered movie feedback are planned for a later
-phase.
+Sessions retain five recent turns by default and expire after 24 hours of
+inactivity. Like/dislike feedback is planned for Phase 7b.
 
 ---
 
@@ -108,6 +112,9 @@ full, current list. Key ones:
 | `HF_TOKEN` | Optional Hugging Face token used when downloading embedding model files |
 | `QDRANT_URL` | Qdrant URL used by the orchestrator and ingestion service |
 | `RETRIEVAL_TOP_K` | Number of vector-search candidates considered per request |
+| `REDIS_URL` | Redis connection URL for orchestrator sessions |
+| `SESSION_TTL_SECONDS` | Session inactivity expiry, default 86400 seconds |
+| `HISTORY_TURN_LIMIT` | Maximum saved and prompted conversation turns, default 5 |
 | `MODEL_REPO` / `MODEL_FILE` | Which GGUF model to pull from Hugging Face |
 | `LLM_CONTEXT_SIZE` | Context window for the LLM server |
 | `LLM_GPU_LAYERS` | Number of layers offloaded to GPU |
