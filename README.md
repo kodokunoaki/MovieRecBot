@@ -19,7 +19,10 @@ atmospheric like Dune"), and it currently:
 1. Loads recent conversation turns, shown movie IDs, and feedback from Redis
 2. Extracts a validated structured intent with the local LLM, carrying prior
    preferences into follow-up messages and considering relevant likes/dislikes
-   as soft stylistic context
+   as soft stylistic context; a small context gate keeps history and feedback
+   out of independent new requests and older topics out of later refinements,
+   including comparative follow-ups; misplaced canonical genre references
+   are normalized into an empty genre field
 3. Embeds descriptive intent prose and retrieves Qdrant candidates with genre,
    runtime, and explicit rating filters, excluding already shown movies even
    when preference filters are relaxed

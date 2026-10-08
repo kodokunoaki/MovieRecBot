@@ -1,6 +1,7 @@
 """Unit tests for LLM intent extraction and validation recovery."""
 
 import asyncio
+import json
 import pytest
 from pydantic import ValidationError
 from tests.service_imports import activate_service_app
@@ -8,7 +9,7 @@ from tests.service_imports import activate_service_app
 activate_service_app("orchestrator")
 
 from app.core.intent_extractor import IntentExtractor  # noqa: E402
-from shared.app.schemas import Intent, Turn  # noqa: E402
+from shared.app.schemas import FeedbackEntry, Intent, Turn  # noqa: E402
 from tests.unit.orchestrator.test_session_store import FakeSessionStore  # noqa: E402
 
 
@@ -197,3 +198,255 @@ def test_new_request_can_reset_previous_preferences() -> None:
         )
     )
     assert result == expected
+
+
+class HistoryBiasedLLMClient:
+    """Reproduce history copying while extracting fresh messages correctly."""
+
+    def __init__(self, fresh_intent: Intent) -> None:
+        self.fresh_intent = fresh_intent
+        self.messages: list[str] = []
+
+    async def complete(self, message: str, system_message: str | None = None) -> str:
+        """Copy old constraints whenever they are supplied to the fake model."""
+        self.messages.append(message)
+        context = json.loads(message)
+        turns = context["recent_turns"]
+        if turns:
+            result = Intent.model_validate(turns[0]["intent"])
+            if "рейтингом" in context["current_message"]:
+                result.min_vote_average = 7
+            return result.model_dump_json()
+        return self.fresh_intent.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "message, fresh_intent, expected",
+    [
+        (
+            "Хочу посмотреть ужастик",
+            Intent(genres=["Horror"]),
+            Intent(genres=["Horror"]),
+        ),
+        (
+            "а что-то с рейтингом повыше 7?",
+            Intent(min_vote_average=7),
+            Intent(genres=["Science Fiction"], min_vote_average=7),
+        ),
+        (
+            "ещё что-нибудь похожее",
+            Intent(clarification_needed=True),
+            Intent(genres=["Science Fiction"]),
+        ),
+        (
+            "хочу комедию до полутора часов",
+            Intent(genres=["Comedy"], max_runtime=90),
+            Intent(genres=["Comedy"], max_runtime=90),
+        ),
+    ],
+)
+def test_context_boundary_with_history_biased_model(
+    message: str, fresh_intent: Intent, expected: Intent
+) -> None:
+    """Both failure modes are tested with a fake that depends on actual context."""
+    previous = Turn(
+        user_message="хочу фантастический фильм",
+        intent=Intent(genres=["Science Fiction"]),
+    )
+    client = HistoryBiasedLLMClient(fresh_intent)
+    actual = asyncio.run(IntentExtractor(client).extract(message, [previous]))
+    print(json.dumps({"message": message, "actual": actual.model_dump()}))
+    assert actual == expected
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Хочу посмотреть ужастик",
+        "теперь хочу комедию, любой рейтинг",
+        "хочу комедию до полутора часов",
+        "ещё хочу комедию",
+        "Recommend a horror film",
+        "комедию",
+        "давай боевик пострашнее",
+        "а есть что-нибудь из мультиков?",
+        "давай фильм про космос",
+        "посоветуй что-то поновее про пиратов",
+    ],
+)
+def test_fresh_request_omits_history_and_feedback_on_both_attempts(
+    message: str,
+) -> None:
+    """Old rating and soft feedback cannot leak through the corrective retry."""
+    previous = Turn(
+        user_message="фантастика с рейтингом выше 7",
+        intent=Intent(
+            genres=["Science Fiction"],
+            mood="quiet",
+            similar_to=["Dune"],
+            exclude=["violence"],
+            max_runtime=120,
+            min_vote_average=7,
+        ),
+    )
+    invented_rating = Intent(genres=["Comedy"], min_vote_average=7)
+    client = FakeLLMClient(["invalid", invented_rating.model_dump_json()])
+    feedback = [FeedbackEntry(tmdb_id=438631, title="Dune", feedback="like")]
+    actual = asyncio.run(IntentExtractor(client).extract(message, [previous], feedback))
+    assert client.messages[0] == client.messages[1]
+    context = json.loads(client.messages[0])
+    assert context["recent_turns"] == []
+    assert "recent_feedback" not in context
+    assert actual.min_vote_average is None
+    assert previous.intent.min_vote_average == 7
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "ещё что-нибудь похожее",
+        "еще похожее",
+        "хочу ещё что-нибудь похожее",
+        "а что-то с рейтингом повыше 7?",
+        "покороче, до 90 минут",
+        "без насилия",
+        "another one like that",
+        "something similar but shorter",
+        "а есть что-нибудь пострашнее?",
+        "давай что-то поновее",
+        "не такое мрачное",
+        "а что-нибудь менее известное?",
+    ],
+)
+def test_refinement_keeps_context_and_existing_rating(message: str) -> None:
+    """Refinement cues preserve full history and soft feedback on both attempts."""
+    previous = Turn(
+        user_message="фантастика с рейтингом выше 7",
+        intent=Intent(genres=["Science Fiction"], min_vote_average=7),
+    )
+    client = FakeLLMClient(["invalid", previous.intent.model_dump_json()])
+    feedback = [FeedbackEntry(tmdb_id=438631, title="Dune", feedback="like")]
+    actual = asyncio.run(IntentExtractor(client).extract(message, [previous], feedback))
+    assert actual == previous.intent
+    assert client.messages[0] == client.messages[1]
+    context = json.loads(client.messages[0])
+    assert context["recent_turns"] == [previous.model_dump()]
+    assert context["recent_feedback"] == [entry.model_dump() for entry in feedback]
+
+
+def test_refinement_after_topic_change_cannot_revive_old_genre() -> None:
+    """A fake anchored to the first supplied turn sees only the new topic."""
+    turns = [
+        Turn(
+            user_message="хочу фантастику с рейтингом выше 7",
+            intent=Intent(genres=["Science Fiction"], min_vote_average=7),
+        ),
+        Turn(user_message="Хочу посмотреть ужастик", intent=Intent(genres=["Horror"])),
+    ]
+    client = HistoryBiasedLLMClient(Intent(clarification_needed=True))
+    result = asyncio.run(IntentExtractor(client).extract("ещё похожее", turns))
+    assert result == Intent(genres=["Horror"])
+    assert json.loads(client.messages[0])["recent_turns"] == [turns[1].model_dump()]
+    assert len(turns) == 2
+
+
+@pytest.mark.parametrize("include_fresh_request", [False, True])
+def test_context_scope_preserves_refinements_and_skips_clarification_resets(
+    include_fresh_request: bool,
+) -> None:
+    """Truncated histories and clarification-only turns retain usable context."""
+    turns = [
+        Turn(
+            user_message="а что-то с рейтингом повыше 7?",
+            intent=Intent(genres=["Horror"], min_vote_average=7),
+        ),
+        Turn(
+            user_message="посоветуй что-нибудь",
+            intent=Intent(clarification_needed=True),
+        ),
+    ]
+    if include_fresh_request:
+        turns.insert(
+            0,
+            Turn(
+                user_message="хочу ужастик",
+                intent=Intent(genres=["Horror"]),
+            ),
+        )
+    expected = Intent(genres=["Horror"], min_vote_average=7, max_runtime=90)
+    client = FakeLLMClient([expected.model_dump_json()])
+    result = asyncio.run(
+        IntentExtractor(client).extract("покороче, до 90 минут", turns)
+    )
+    assert result == expected
+    assert json.loads(client.messages[0])["recent_turns"] == [
+        turn.model_dump() for turn in turns
+    ]
+
+
+@pytest.mark.parametrize(
+    "references, expected_genres, expected_references",
+    [
+        (["Horror"], ["Horror"], []),
+        ([" horror ", "Dune"], ["Horror"], ["Dune"]),
+        (["Action", "action", "Comedy"], ["Action", "Comedy"], []),
+        (["Dune", "Horror Story"], [], ["Dune", "Horror Story"]),
+    ],
+)
+def test_genre_in_similar_to_is_normalized(
+    references: list[str],
+    expected_genres: list[str],
+    expected_references: list[str],
+) -> None:
+    """Exact canonical labels repair an empty genre field, preserving titles."""
+    client = FakeLLMClient([Intent(similar_to=references).model_dump_json()])
+    actual = asyncio.run(IntentExtractor(client).extract("что-то атмосферное"))
+    assert actual.genres == expected_genres
+    assert actual.similar_to == expected_references
+
+
+def test_genre_normalization_does_not_replace_existing_genres() -> None:
+    """A nonempty explicit genre list is not expanded by ambiguous references."""
+    expected = Intent(genres=["Drama"], similar_to=["Horror", "Dune"])
+    client = FakeLLMClient([expected.model_dump_json()])
+    actual = asyncio.run(IntentExtractor(client).extract("хочу драму"))
+    assert actual == expected
+
+
+@pytest.mark.parametrize(
+    "message, genre",
+    [
+        ("Хочу посмотреть ужастик", "Horror"),
+        ("хочу боевик", "Action"),
+        ("что-нибудь из мультиков", "Animation"),
+        ("хочу страшилку", "Horror"),
+        ("хочу комедийку", "Comedy"),
+    ],
+)
+def test_short_colloquial_genre_does_not_depend_on_model(
+    message: str, genre: str
+) -> None:
+    """Repair even malformed references or a contradictory genre in valid JSON."""
+    wrong = Intent(genres=["Drama"], similar_to=["mультis"], clarification_needed=True)
+    client = FakeLLMClient([wrong.model_dump_json()])
+    actual = asyncio.run(IntentExtractor(client).extract(message))
+    assert actual.genres == [genre]
+    assert actual.similar_to == []
+    assert not actual.clarification_needed
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "не хочу ужастик",
+        "что-нибудь без боевиков",
+        'хочу фильм "Страшилка"',
+        "комедийку или боевик",
+    ],
+)
+def test_slang_repair_skips_negations_titles_and_complex_requests(message: str) -> None:
+    """Only a complete unambiguous positive slang request overrides extraction."""
+    expected = Intent(genres=["Drama"], similar_to=["Dune"], exclude=["Horror"])
+    client = FakeLLMClient([expected.model_dump_json()])
+    actual = asyncio.run(IntentExtractor(client).extract(message))
+    assert actual == expected

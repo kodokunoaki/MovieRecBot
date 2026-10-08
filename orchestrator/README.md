@@ -9,6 +9,36 @@ follow-up such as `а что-то с рейтингом повыше 7?` can ref
 Turn contains only `user_message` and `intent`; replies and card details are
 not stored in the LLM history.
 
+Intent extraction uses a small deterministic Russian/English context gate.
+Backward references (`ещё похожее`, `something similar`) and constraint
+fragments (`а что-то с рейтингом повыше 7?`, `покороче, до 90 минут`)
+and comparative follow-ups (`а есть что-нибудь пострашнее?`,
+`давай что-то поновее`, `а что-нибудь менее известное?`)
+receive the current request's history and soft feedback on both extraction
+attempts. History starts at the latest successful fresh request, so a refinement
+after a topic switch cannot revive an older topic. Clarification-only turns do
+not establish a new topic. Independent requests such as
+`Хочу посмотреть ужастик` or `хочу комедию до полутора часов`
+receive neither, so the model cannot copy the old genre, runtime, references,
+or rating from those blocks. The rating guard also uses only admitted history.
+Unknown phrasing starts fresh; this is a small cue-based rule, not a general
+language classifier. The LLM still extracts and merges the actual preferences.
+Redis history, feedback and seen IDs are retained; changing topics continues to
+exclude movies already shown.
+
+Colloquial Russian genre requests are mapped to TMDB names in the intent prompt:
+`ужастик`/`страшилка` → Horror, `боевик` → Action, `мультик` → Animation,
+and `комедийка` → Comedy. After schema validation, if `genres` is empty,
+exact canonical genre labels accidentally returned in `similar_to` are moved
+to `genres` (case-insensitive, with duplicates removed). Other references,
+such as Dune, remain intact. Nonempty genre lists are not expanded by this
+repair. Complete short positive slang requests (such as `хочу боевик` or
+`что-нибудь из мультиков`) also receive a deterministic canonical genre,
+cleared movie references, and no clarification, even if the valid model reply
+misclassified them. This narrow rule skips negations, quoted titles, and
+complex requests. Newer/less-known requests can retain the previous topic, but
+release year and popularity are not supported filters.
+
 Redis uses per-user `session:<user_id>:history` lists and
 `session:<user_id>:seen` sets. Appends trim the history and refresh the expiry
 of all existing session keys. Successful card responses remember only IDs actually
@@ -66,7 +96,8 @@ keys; no permanent profile is created.
 
 Before intent extraction, `/chat` loads recent feedback through the injected
 `FeedbackProtocol`. The optional JSON `recent_feedback` block accompanies the
-recent turns on both the first LLM attempt and the corrective retry. The prompt
+recent turns on contextual refinements, on both the first LLM attempt and the
+corrective retry. Independent new requests omit both blocks. The prompt
 uses reactions only as relevant stylistic context, gives explicit preferences
 priority, and ignores reactions on unrelated requests. Retrieval filters are
 unchanged. The extractor logs just this feedback block at DEBUG for local
