@@ -7,12 +7,13 @@ import pytest
 from qdrant_client import QdrantClient
 from tests.service_imports import activate_service_app
 
-from shared.app.schemas import ChatResponse
+from shared.app.schemas import ChatResponse, MovieCandidate
 
 activate_service_app("orchestrator")
 
 from app.core.intent_extractor import IntentExtractor  # noqa: E402
 from app.core.retriever import QdrantRetriever  # noqa: E402
+from app.core.recommender import Recommender  # noqa: E402
 from app.llm_client import LlamaCppClient  # noqa: E402
 from shared.app.qdrant_store import QdrantStore  # noqa: E402
 
@@ -133,6 +134,48 @@ def test_rating_constrained_chat_returns_only_movies_above_threshold() -> None:
     }
     assert set(ratings) == set(tmdb_ids)
     assert all(ratings[tmdb_id] >= 7 for tmdb_id in tmdb_ids)
+    assert all(card.vote_average == ratings[card.tmdb_id] for card in cards)
+
+
+@pytest.mark.integration
+def test_live_selector_can_decline_an_entirely_unrelated_pool() -> None:
+    pool = [
+        MovieCandidate(
+            tmdb_id=1,
+            title="A Sunday Table",
+            year=2001,
+            overview="A family reunites over dinner to plan a surprise birthday party.",
+        ),
+        MovieCandidate(
+            tmdb_id=2,
+            title="The Garden",
+            year=2011,
+            overview="Two neighbors grow vegetables and prepare for a village fair.",
+        ),
+    ]
+    selector = Recommender(LlamaCppClient("http://localhost:8081", "not-needed", 120))
+    reply = asyncio.run(
+        selector.recommend(
+            "Хочу кино про подлёдную экспедицию на спутнике Юпитера.", pool
+        )
+    )
+    assert not reply.recommendations and reply.reply_text.count("?") == 1
+
+
+@pytest.mark.integration
+def test_like_a_movie_returns_an_alternative_to_the_reference_title() -> None:
+    response = httpx.post(
+        "http://localhost:8000/chat",
+        json={
+            "user_id": f"reference-{uuid4().hex}",
+            "message": "Хочу что-нибудь в духе Дюны, с борьбой за власть на другой планете.",
+        },
+        timeout=120,
+    )
+    response.raise_for_status()
+    reply = ChatResponse.model_validate(response.json())
+    assert reply.movie_cards and not reply.clarification_needed
+    assert all(card.title.casefold() != "dune" for card in reply.movie_cards)
 
 
 @pytest.mark.integration

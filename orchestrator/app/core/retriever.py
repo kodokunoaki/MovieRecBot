@@ -1,9 +1,12 @@
 """Intent-based vector retrieval with Qdrant payload filtering."""
 
+from itertools import zip_longest
+import re
 from typing import Any
 
 from qdrant_client.http import models
 
+from app.core.explicit_constraints import excluded_tmdb_genres
 from shared.app.protocols import EmbeddingClientProtocol, VectorSearchProtocol
 from shared.app.schemas import Intent, MovieCandidate
 
@@ -12,12 +15,29 @@ MOVIE_CANDIDATE_PAYLOAD_FIELDS = [
     "title",
     "release_year",
     "overview",
+    "runtime_minutes",
+    "vote_average",
+    "keywords",
 ]
-_MIN_FILTERED_CANDIDATES = 3
+
+_STOP_WORDS = frozenset(
+    "the and for with this that who what where which when from into about "
+    "movie movies film films finds learns how their they are being has his "
+    "her she him something story featuring like similar".split()
+)
+
+
+def _plot_terms(text: str) -> set[str]:
+    """Match English inflections and compounds in the synopsis and TMDB keywords."""
+    return {
+        word[:5]
+        for word in re.findall(r"[a-z]{3,}", text.casefold())
+        if word not in _STOP_WORDS
+    }
 
 
 class QdrantRetriever:
-    """Embed an Intent and retrieve filtered or safely broadened candidates."""
+    """Embed an intent and search the catalog within its constraints."""
 
     def __init__(
         self,
@@ -30,36 +50,56 @@ class QdrantRetriever:
         self._retrieval_top_k = retrieval_top_k
 
     def retrieve(
-        self, intent: Intent, seen_movie_ids: set[int] | None = None
+        self,
+        intent: Intent,
+        seen_movie_ids: set[int] | None = None,
+        *,
+        search_text: str = "",
     ) -> list[MovieCandidate]:
-        """Return candidates, broadening a too-narrow filtered result once."""
-        search_text = _search_text_from_intent(intent)
-        vector = self._embedding_client.embed(f"query: {search_text}")
-        query_filter = _filter_from_intent(intent)
-        exclusion_filter = _seen_movie_filter(seen_movie_ids or set())
-        if exclusion_filter is not None:
-            if query_filter is None:
-                query_filter = exclusion_filter
-            else:
-                query_filter.must_not = exclusion_filter.must_not
-        payloads = self._vector_store.search(
-            vector,
-            self._retrieval_top_k,
-            MOVIE_CANDIDATE_PAYLOAD_FIELDS,
-            query_filter,
+        """Return the matching candidates, even when fewer than requested."""
+        original = search_text.strip() or _search_text_from_intent(intent)
+        semantic = intent.plot_query.strip() or (
+            intent.mood.strip() if search_text else ""
         )
-        if (
-            query_filter is not None
-            and query_filter.must
-            and len(payloads) < _MIN_FILTERED_CANDIDATES
-        ):
-            payloads = self._vector_store.search(
-                vector,
+        queries = dict.fromkeys(filter(None, (semantic, original)))
+        query_filter = _filter_from_intent(intent, seen_movie_ids or set())
+        rankings = [
+            self._vector_store.search(
+                self._embedding_client.embed(f"query: {query}"),
                 self._retrieval_top_k,
                 MOVIE_CANDIDATE_PAYLOAD_FIELDS,
-                exclusion_filter,
+                query_filter,
             )
-        return [_movie_candidate_from_payload(payload) for payload in payloads]
+            for query in queries
+        ]
+        return _rank_movies(rankings, intent, self._retrieval_top_k)
+
+
+def _rank_movies(
+    rankings: list[list[dict[str, Any]]], intent: Intent, limit: int
+) -> list[MovieCandidate]:
+    references = {title.strip().casefold() for title in intent.similar_to}
+    terms = _plot_terms(intent.plot_query)
+    movies: dict[int, tuple[MovieCandidate, int]] = {}
+    for rank in zip_longest(*rankings):
+        for payload in rank:
+            if payload is None or payload.get("tmdb_id") in movies:
+                continue
+            movie = _movie_candidate_from_payload(payload)
+            if movie.title.casefold() in references:
+                continue
+            keywords = payload.get("keywords") or []
+            document = " ".join([movie.overview, *keywords])
+            movies[movie.tmdb_id] = (
+                movie,
+                len(terms & _plot_terms(document)) if terms else 0,
+            )
+    ordered = sorted(movies.values(), key=lambda item: item[1], reverse=True)
+    # Prefer multi-term evidence over single-word distractors when it exists.
+    # Otherwise preserve the semantic pool, including paraphrases with no shared word.
+    if ordered and ordered[0][1] >= 2:
+        ordered = [item for item in ordered if item[1] >= 2]
+    return [movie for movie, _ in ordered[:limit]]
 
 
 def _search_text_from_intent(intent: Intent) -> str:
@@ -76,8 +116,8 @@ def _search_text_from_intent(intent: Intent) -> str:
     return f"A film {' and '.join(details)}"
 
 
-def _filter_from_intent(intent: Intent) -> models.Filter | None:
-    """Build genre, runtime, and minimum-rating payload filters."""
+def _filter_from_intent(intent: Intent, seen_ids: set[int]) -> models.Filter | None:
+    """Apply preferences and exclude both unwanted genres and shown movies."""
     conditions: list[models.FieldCondition] = []
     if intent.genres:
         conditions.append(
@@ -90,7 +130,7 @@ def _filter_from_intent(intent: Intent) -> models.Filter | None:
         conditions.append(
             models.FieldCondition(
                 key="runtime_minutes",
-                range=models.Range(lte=float(intent.max_runtime)),
+                range=models.Range(gt=0, lte=intent.max_runtime),
             )
         )
     if intent.min_vote_average is not None:
@@ -100,22 +140,27 @@ def _filter_from_intent(intent: Intent) -> models.Filter | None:
                 range=models.Range(gte=intent.min_vote_average),
             )
         )
-    if not conditions:
-        return None
-    return models.Filter(must=conditions)
-
-
-def _seen_movie_filter(movie_ids: set[int]) -> models.Filter | None:
-    """Exclude seen payload IDs even when preference filters are relaxed."""
-    if not movie_ids:
-        return None
-    return models.Filter(
-        must_not=[
+    genres = excluded_tmdb_genres(intent.exclude)
+    must_not: list[models.FieldCondition] = []
+    if genres:
+        must_not.append(
+            models.FieldCondition(key="genres", match=models.MatchAny(any=genres))
+        )
+    if intent.similar_to:
+        must_not.append(
             models.FieldCondition(
-                key="tmdb_id", match=models.MatchAny(any=sorted(movie_ids))
+                key="title", match=models.MatchAny(any=intent.similar_to)
             )
-        ]
-    )
+        )
+    if seen_ids:
+        must_not.append(
+            models.FieldCondition(
+                key="tmdb_id", match=models.MatchAny(any=sorted(seen_ids))
+            )
+        )
+    if conditions or must_not:
+        return models.Filter(must=conditions or None, must_not=must_not or None)
+    return None
 
 
 def _movie_candidate_from_payload(payload: dict[str, Any]) -> MovieCandidate:
@@ -132,4 +177,19 @@ def _movie_candidate_from_payload(payload: dict[str, Any]) -> MovieCandidate:
         raise ValueError("Qdrant result included an invalid release_year")
     if not isinstance(overview, str):
         raise ValueError("Qdrant result included an invalid overview")
-    return MovieCandidate(tmdb_id=tmdb_id, title=title, year=year, overview=overview)
+    runtime = payload.get("runtime_minutes")
+    rating = payload.get("vote_average")
+    return MovieCandidate(
+        tmdb_id=tmdb_id,
+        title=title,
+        year=year,
+        overview=overview,
+        runtime_minutes=runtime
+        if isinstance(runtime, int) and not isinstance(runtime, bool) and runtime > 0
+        else None,
+        vote_average=rating
+        if isinstance(rating, (float, int))
+        and not isinstance(rating, bool)
+        and 0 <= rating <= 10
+        else None,
+    )

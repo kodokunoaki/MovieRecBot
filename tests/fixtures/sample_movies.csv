@@ -1,0 +1,21 @@
+id,title,vote_average,status,release_date,runtime,original_language,overview,popularity,genres,keywords,production_companies,production_countries,spoken_languages
+1,Inception,8.4,Released,2010-07-16,148,en,A skilled thief enters dreams to plant an idea in a target mind.,99.0,"Action, Science Fiction, Adventure","dream, heist, subconscious",Warner Bros.,United States,English
+2,Interstellar,8.4,Released,2014-11-07,169,en,Explorers travel through a wormhole in search of a new home for humanity.,98.0,"[\"Adventure\", \"Drama\", \"Science Fiction\"]","[\"space\", \"wormhole\"]",Paramount,United States,English
+3,The Matrix,8.2,Released,1999-03-31,136,en,A hacker discovers that the world around him is a simulated reality.,97.0,"['Action', 'Science Fiction']","['simulation', 'chosen one']",Warner Bros.,United States,English
+4,Arrival,7.6,Released,2016-11-11,116,en,A linguist works with aliens whose arrival changes humanity forever.,90.0,"Science Fiction, Drama","aliens, language",Paramount,United States,English
+5,Future Film,0.0,Post Production,2027-01-01,100,en,A future movie that has not yet been released to the public.,100.0,Drama,testing,Studio,United States,English
+6,Short Film,6.0,Released,2020-01-01,10,en,Too short.,95.0,Drama,short,Studio,United States,English
+7,Blade Runner,7.9,Released,1982-06-25,118,en,A blade runner hunts rogue replicants in a rain soaked future city.,89.0,"Science Fiction, Thriller",replicant,Warner Bros.,United States,English
+8,Alien,8.1,Released,1979-05-25,117,en,A crew faces a deadly alien creature aboard a commercial spacecraft.,88.0,"Horror, Science Fiction",xenomorph,20th Century Studios,United States,English
+9,The Godfather,8.7,Released,1972-03-14,175,en,A mafia family struggles to preserve power and loyalty across generations.,87.0,"Crime, Drama",mafia,Paramount,United States,English
+10,Spirited Away,8.5,Released,2001-07-20,125,ja,A young girl enters a magical spirit world and searches for her parents.,86.0,"Animation, Fantasy",spirits,Studio Ghibli,Japan,Japanese
+11,Mad Max Fury Road,7.6,Released,2015-05-15,120,en,A rebel leads captives across a desert while pursued by a violent warlord.,85.0,"Action, Adventure",desert,Warner Bros.,Australia,English
+12,Parasite,8.5,Released,2019-05-30,132,ko,A poor family slowly enters the lives of a wealthy household with consequences.,84.0,"Drama, Thriller",class,CJ Entertainment,South Korea,Korean
+13,The Dark Knight,8.5,Released,2008-07-18,152,en,A vigilante confronts a criminal mastermind who brings chaos to Gotham.,83.0,"Action, Crime",vigilante,Warner Bros.,United States,English
+14,Star Wars,8.2,Released,1977-05-25,121,en,A farm boy joins rebels fighting an empire across a distant galaxy.,82.0,"Adventure, Science Fiction",rebellion,Lucasfilm,United States,English
+15,The Lord of the Rings,8.4,Released,2001-12-19,178,en,A small hobbit carries a dangerous ring toward a distant mountain.,81.0,"Adventure, Fantasy",ring,New Line Cinema,New Zealand,English
+16,Whiplash,8.4,Released,2014-10-10,107,en,A drummer endures an exacting instructor while chasing musical greatness.,80.0,"Drama, Music",drummer,Sony Pictures,United States,English
+17,Malformatted,7.0,Released,2020-01-01,100,en,A complete overview remains usable even when metadata is malformed.,79.0,[not-valid,"[not-valid",Studio,United States,English
+18,Her,7.8,Released,2013-12-18,126,en,A lonely writer develops an unexpected relationship with an operating system.,78.0,"Romance, Science Fiction",ai,Warner Bros.,United States,English
+19,Heat,7.9,Released,1995-12-15,170,en,A detective and a professional thief become obsessed with each other.,77.0,"Action, Crime",heist,Warner Bros.,United States,English
+20,Amelie,7.9,Released,2001-04-25,122,fr,A shy woman decides to improve the lives of people around her in Paris.,76.0,"Comedy, Romance",paris,UGC,France,French

@@ -1,7 +1,10 @@
 """Unit tests for the orchestrator's two-stage chat pipeline."""
 
 import asyncio
+from unittest.mock import Mock
+
 import httpx
+import pytest
 from tests.service_imports import activate_service_app
 
 activate_service_app("orchestrator")
@@ -9,7 +12,9 @@ activate_service_app("orchestrator")
 from app.core.intent_extractor import IntentExtractor  # noqa: E402
 from app.core.recommender import Recommender  # noqa: E402
 from app.main import create_app  # noqa: E402
+from shared.app.protocols import MovieRetrieverProtocol  # noqa: E402
 from shared.app.schemas import Intent, MovieCandidate  # noqa: E402
+from shared.app.schemas import Turn  # noqa: E402
 from tests.unit.orchestrator.test_session_store import FakeSessionStore  # noqa: E402
 
 
@@ -19,7 +24,13 @@ class StubLLMClient:
     def __init__(self, responses: list[str]) -> None:
         self._responses = responses
 
-    async def complete(self, message: str, system_message: str | None = None) -> str:
+    async def complete(
+        self,
+        message: str,
+        system_message: str | None = None,
+        *,
+        response_schema: dict[str, object] | None = None,
+    ) -> str:
         """Return the next response and require that a system prompt was supplied."""
         assert system_message is not None
         return self._responses.pop(0)
@@ -31,18 +42,26 @@ class StubMovieRetriever:
     def __init__(self) -> None:
         self.received_intent: Intent | None = None
         self.received_seen: set[int] | None = None
+        self.search_text = ""
 
     def retrieve(
-        self, intent: Intent, seen_movie_ids: set[int] | None = None
+        self,
+        intent: Intent,
+        seen_movie_ids: set[int] | None = None,
+        *,
+        search_text: str = "",
     ) -> list[MovieCandidate]:
         """Return a deterministic candidate for the extracted intent."""
         self.received_intent = intent
         self.received_seen = seen_movie_ids
+        self.search_text = search_text
         return [
             MovieCandidate(
                 tmdb_id=438631,
                 title="Dune",
                 year=2021,
+                runtime_minutes=155,
+                vote_average=7.789,
                 overview="A desert planet becomes the center of a conflict.",
             )
         ]
@@ -59,7 +78,7 @@ def test_chat_runs_the_two_stage_pipeline_and_merges_candidate_details() -> None
             ),
             (
                 '{"reply_text":"Попробуйте Дюну.","recommendations":['
-                '{"index":1,"reason":"Эпичный и атмосферный мир."}]}'
+                '{"index":1,"evidence":"A desert planet","reason":"Эпичный и атмосферный мир."}]}'
             ),
         ]
     )
@@ -80,12 +99,14 @@ def test_chat_runs_the_two_stage_pipeline_and_merges_candidate_details() -> None
 
     assert response.status_code == 200
     assert response.json() == {
-        "reply_text": "Попробуйте Дюну.",
+        "reply_text": "Вот что может подойти:",
         "movie_cards": [
             {
                 "tmdb_id": 438631,
                 "title": "Dune",
                 "year": 2021,
+                "runtime_minutes": 155,
+                "vote_average": 7.789,
                 "reason": "Эпичный и атмосферный мир.",
             }
         ],
@@ -94,6 +115,7 @@ def test_chat_runs_the_two_stage_pipeline_and_merges_candidate_details() -> None
     assert retriever.received_intent is not None
     assert retriever.received_intent.max_runtime == 120
     assert retriever.received_seen == {62}
+    assert retriever.search_text == "хочу атмосферную фантастику"
     assert store.events == [
         "load_history",
         "load_seen",
@@ -154,7 +176,111 @@ class RaisingMovieRetriever:
     """Test double that proves the clarification branch returns before retrieval."""
 
     def retrieve(
-        self, intent: Intent, seen_movie_ids: set[int] | None = None
+        self,
+        intent: Intent,
+        seen_movie_ids: set[int] | None = None,
+        *,
+        search_text: str = "",
     ) -> list[MovieCandidate]:
         """Fail if a clarification request incorrectly reaches retrieval."""
         raise AssertionError(f"Retriever was called for {intent}")
+
+
+@pytest.mark.parametrize(
+    "intent,words",
+    [
+        (
+            Intent(genres=["Western"], max_runtime=5, min_vote_average=9.9),
+            ("минут", "рейтинг"),
+        ),
+        (Intent(max_runtime=80), ("минут",)),
+        (Intent(min_vote_average=8), ("рейтинг",)),
+        (Intent(exclude=["Horror"]), ("жанр",)),
+        (Intent(mood="quiet"), ("тему",)),
+    ],
+)
+def test_empty_search_requests_new_conditions_and_remembers_intent(
+    intent: Intent, words: tuple[str, ...]
+) -> None:
+    client = StubLLMClient([intent.model_dump_json()])
+    retriever = Mock(spec=MovieRetrieverProtocol)
+    retriever.retrieve.return_value = []
+    store = FakeSessionStore()
+    app = create_app(
+        client,
+        retriever,
+        IntentExtractor(client),
+        Recommender(client),
+        history_store=store,
+        seen_movies_store=store,
+        feedback_store=store,
+    )
+    message = "Хочу фильм"
+    if intent.min_vote_average is not None:
+        message += f" с рейтингом от {intent.min_vote_average}"
+    result = asyncio.run(_post_chat(app, message)).json()
+    assert result["clarification_needed"] and result["movie_cards"] == []
+    assert all(word in result["reply_text"] for word in words)
+    assert result["reply_text"].endswith("?")
+    assert store.turns[-1].intent == intent
+    assert not store.shown_batches
+
+
+def test_topic_followup_reaches_both_stages_and_abstention_marks_no_cards() -> None:
+    first = "Хочу фильм про репетиции театральной труппы"
+    current = "А что-нибудь до 95 минут?"
+    client = StubLLMClient(
+        [
+            Intent(max_runtime=95).model_dump_json(),
+            '{"reply_text":"?","recommendations":[]}',
+        ]
+    )
+    retriever = StubMovieRetriever()
+    store = FakeSessionStore()
+    store.turns = [
+        Turn(user_message="Хочу вестерн", intent=Intent(genres=["Western"])),
+        Turn(user_message=first, intent=Intent()),
+    ]
+    app = create_app(
+        client,
+        retriever,
+        IntentExtractor(client),
+        Recommender(client),
+        history_store=store,
+        seen_movies_store=store,
+        feedback_store=store,
+    )
+    reply = asyncio.run(_post_chat(app, current)).json()
+    assert retriever.search_text == f"{first}\n{current}"
+    assert reply["clarification_needed"] and reply["movie_cards"] == []
+    assert reply["reply_text"].count("?") == 1
+    assert store.shown_batches == [] and store.turns[-1].intent.max_runtime == 95
+
+
+def test_verified_catalog_only_match_survives_a_model_abstention() -> None:
+    client = StubLLMClient(
+        [
+            Intent(genres=["Science Fiction"]).model_dump_json(),
+            '{"reply_text":"?","recommendations":[]}',
+        ]
+    )
+    store = FakeSessionStore()
+    app = create_app(
+        client,
+        StubMovieRetriever(),
+        IntentExtractor(client),
+        Recommender(client),
+        history_store=store,
+        seen_movies_store=store,
+        feedback_store=store,
+    )
+    reply = asyncio.run(
+        _post_chat(app, "Хочу фантастический фильм до 160 минут")
+    ).json()
+    assert not reply["clarification_needed"] and store.shown_batches == [[438631]]
+    card = reply["movie_cards"][0]
+    assert (card["runtime_minutes"], card["vote_average"], card["reason"]) == (
+        155,
+        7.789,
+        "",
+    )

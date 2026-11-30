@@ -68,12 +68,12 @@ async def _turns(user_id: str) -> list[Turn]:
 
 
 def _candidate_payloads(
-    intent: Intent, seen: set[int], embedding_client: FastEmbedClient
+    intent: Intent, seen: set[int], embedding_client: FastEmbedClient, search_text: str
 ) -> list[dict[str, object]]:
     """Repeat the real search to inspect every candidate, including unselected ones."""
     candidates = QdrantRetriever(
         embedding_client, QdrantStore("http://127.0.0.1:6333"), 5
-    ).retrieve(intent, seen)
+    ).retrieve(intent, seen, search_text=search_text)
     assert len(candidates) == 5
     ids = [candidate.tmdb_id for candidate in candidates]
     assert seen.isdisjoint(ids)
@@ -106,8 +106,15 @@ def test_conversation_refines_genre_and_rating(
         assert turns[1].intent.genres == ["Science Fiction"]
         assert turns[1].intent.min_vote_average == 7
         assert shown.isdisjoint(card.tmdb_id for card in second.movie_cards)
-        first_candidates = _candidate_payloads(turns[0].intent, set(), embedding_client)
-        payloads = _candidate_payloads(turns[1].intent, shown, embedding_client)
+        first_candidates = _candidate_payloads(
+            turns[0].intent, set(), embedding_client, turns[0].user_message
+        )
+        payloads = _candidate_payloads(
+            turns[1].intent,
+            shown,
+            embedding_client,
+            "\n".join(t.user_message for t in turns),
+        )
         assert all("Science Fiction" in payload["genres"] for payload in payloads)
         assert all(payload["vote_average"] >= 7 for payload in payloads)
         assert {card.tmdb_id for card in second.movie_cards}.issubset(
@@ -158,4 +165,4 @@ def test_repeated_request_does_not_retrieve_previously_shown_movies(
     assert shown.isdisjoint(card.tmdb_id for card in second.movie_cards)
     turns = asyncio.run(_turns(user_id))
     assert len(turns) == 2
-    _candidate_payloads(turns[1].intent, shown, embedding_client)
+    _candidate_payloads(turns[1].intent, shown, embedding_client, message)

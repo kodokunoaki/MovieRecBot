@@ -2,11 +2,12 @@
 
 import json
 import logging
+import re
 from importlib.resources import files
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.llm_client import LLMClientProtocol
+from app.llm_client import InvalidCompletionError, LLMClientProtocol
 from shared.app.schemas import MovieCandidate
 
 _CORRECTIVE_SYSTEM_MESSAGE = (
@@ -16,6 +17,17 @@ _CORRECTIVE_SYSTEM_MESSAGE = (
     "even when the candidate titles and overviews are English."
 )
 _MAX_OVERVIEW_LENGTH = 500
+_CATALOG_METRIC = re.compile(
+    r"\b(?:рейтинг\w*|хронометраж\w*|продолжительност\w*|"
+    r"длительност\w*|минут\w*|час(?:а|ов)?|балл\w*|из десяти|"
+    r"runtime|ratings?|rated|minutes?|hours?|out of ten)\b|/\s*10\b",
+    re.IGNORECASE,
+)
+_DISAVOWAL = re.compile(
+    r"\b(?:не (?:связан\w*|соответству\w*|подходит|имеет отношения?)"
+    r"|does not (?:match|fit)|unrelated to)\b",
+    re.IGNORECASE,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -35,6 +47,7 @@ class RecommendationSelection(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     index: int = Field(ge=1)
+    evidence: str = Field(min_length=1)
     reason: str
 
 
@@ -43,8 +56,8 @@ class RecommendationSelectionResult(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    reply_text: str = Field(min_length=1)
-    recommendations: list[RecommendationSelection] = Field(min_length=1)
+    recommendations: list[RecommendationSelection]
+    reply_text: str = ""
 
 
 class RecommendationResult(BaseModel):
@@ -69,20 +82,32 @@ class Recommender:
         candidates: list[MovieCandidate],
     ) -> RecommendationResult:
         """Recommend validated candidates, with a deterministic repair fallback."""
+        if not candidates:
+            return _ask_for_detail(original_message)
         user_message = _recommendation_request(original_message, candidates)
+        schema = _selection_schema(candidates, original_message)
         for attempt, system_message in enumerate(
             (self._system_prompt, self._retry_system_prompt), start=1
         ):
-            response = await self._llm_client.complete(user_message, system_message)
             try:
+                response = await self._llm_client.complete(
+                    user_message, system_message, response_schema=schema
+                )
                 result = RecommendationSelectionResult.model_validate(
                     json.loads(response)
                 )
+            except InvalidCompletionError:
+                LOGGER.debug(
+                    "Server rejected the generated selection on attempt %d", attempt
+                )
+                continue
             except (json.JSONDecodeError, ValidationError):
                 LOGGER.debug(
                     "Invalid recommender response on attempt %d: %s", attempt, response
                 )
                 continue
+            if not result.recommendations:
+                return _ask_for_detail(original_message)
             if not _matches_message_script(original_message, result):
                 LOGGER.debug(
                     "Recommender response failed the Cyrillic language guard "
@@ -91,15 +116,17 @@ class Recommender:
                     response,
                 )
                 continue
-            result = _map_candidate_indexes(result, candidates)
-            if result.recommendations:
-                return result
+            mapped = _map_candidate_indexes(result, candidates, original_message)
+            if mapped.recommendations:
+                return mapped
+            if all(_DISAVOWAL.search(item.reason) for item in result.recommendations):
+                return _ask_for_detail(original_message)
             LOGGER.debug(
                 "Recommender response had no valid candidate indexes on attempt %d: %s",
                 attempt,
                 response,
             )
-        return _fallback_result(candidates)
+        return _ask_for_detail(original_message)
 
     @property
     def _retry_system_prompt(self) -> str:
@@ -117,6 +144,8 @@ def _recommendation_request(
             "index": index,
             "title": candidate.title,
             "year": candidate.year,
+            "runtime_minutes": candidate.runtime_minutes,
+            "vote_average": candidate.vote_average,
             "overview": candidate.overview[:_MAX_OVERVIEW_LENGTH],
         }
         for index, candidate in enumerate(candidates, start=1)
@@ -124,15 +153,57 @@ def _recommendation_request(
     return json.dumps(
         {
             "original_user_message": original_message,
+            "reason_language": "Русский"
+            if _is_predominantly_cyrillic(original_message)
+            else "language of the viewer",
             "candidates": compact_candidates,
         },
         ensure_ascii=False,
     )
 
 
+def _selection_schema(
+    candidates: list[MovieCandidate], message: str
+) -> dict[str, object]:
+    """Bind each selectable index to short, literal passages from that movie."""
+    russian = _is_predominantly_cyrillic(message)
+    schema = RecommendationSelectionResult.model_json_schema()
+    item = schema.pop("$defs")["RecommendationSelection"]
+    reason = (
+        {"type": "string", "pattern": "^[А-Яа-яЁё].*$"}
+        if russian
+        else {"type": "string"}
+    )
+    choices = []
+    for index, movie in enumerate(candidates, 1):
+        sentences = re.split(
+            r"(?<=[.!?])\s+", movie.overview[:_MAX_OVERVIEW_LENGTH].strip()
+        )
+        excerpts = [" ".join(s.split()[:24]) for s in sentences if s.strip()]
+        if excerpts:
+            choices.append(
+                {
+                    **item,
+                    "properties": {
+                        "index": {"const": index},
+                        "evidence": {"enum": excerpts},
+                        "reason": reason,
+                    },
+                }
+            )
+    picks = schema["properties"]["recommendations"]
+    picks.update(
+        items={"anyOf": choices} if choices else {}, maxItems=2 if choices else 0
+    )
+    if russian or message.isascii():
+        del schema["properties"]["reply_text"]
+    return schema
+
+
 def _map_candidate_indexes(
     result: RecommendationSelectionResult,
     candidates: list[MovieCandidate],
+    message: str,
 ) -> RecommendationResult:
     """Map valid one-based LLM indexes back to their retrieved candidates."""
     seen_indexes: set[int] = set()
@@ -142,15 +213,59 @@ def _map_candidate_indexes(
             continue
         if recommendation.index in seen_indexes:
             continue
-        seen_indexes.add(recommendation.index)
+        if _DISAVOWAL.search(recommendation.reason):
+            continue
         candidate = candidates[recommendation.index - 1]
-        recommendations.append(
-            Recommendation(tmdb_id=candidate.tmdb_id, reason=recommendation.reason)
+        reason = _grounded_reason(
+            recommendation, candidate, _is_predominantly_cyrillic(message)
         )
+        if not reason:
+            continue
+        seen_indexes.add(recommendation.index)
+        recommendations.append(Recommendation(tmdb_id=candidate.tmdb_id, reason=reason))
     return RecommendationResult(
-        reply_text=result.reply_text,
+        reply_text=(
+            "Вот что может подойти:"
+            if _is_predominantly_cyrillic(message)
+            else "Here are some options:"
+            if message.isascii()
+            else result.reply_text or "Here are some options:"
+        ),
         recommendations=recommendations,
     )
+
+
+def _grounded_reason(
+    selection: RecommendationSelection, candidate: MovieCandidate, russian: bool
+) -> str:
+    """Accept one plot sentence when its source belongs to the selected movie."""
+    evidence = " ".join(selection.evidence.casefold().split()).strip(' ."“”')
+    overview = " ".join(
+        candidate.overview[:_MAX_OVERVIEW_LENGTH].casefold().split()
+    ).strip(' ."“”')
+    if (
+        not evidence
+        or evidence not in overview
+        or (len(evidence.split()) < 3 and evidence != overview)
+    ):
+        return ""
+    for sentence in re.split(r"(?<=[.!?])\s+", selection.reason.strip()):
+        prose = sentence.replace(candidate.title, "")
+        if _CATALOG_METRIC.search(prose):
+            continue
+        if set(re.findall(r"\d+", prose)) - set(re.findall(r"\d+", evidence)):
+            continue
+        if re.search(r"[а-яё][a-z]|[a-z][а-яё]", prose, re.IGNORECASE):
+            continue
+        if russian and re.search(
+            r"[\u4e00-\u9fff]|\b[a-z]{2,}(?:[\s,]+[a-z]{2,}){2,}\b",
+            prose,
+            re.IGNORECASE | re.ASCII,
+        ):
+            continue
+        if sentence.strip():
+            return sentence.strip()
+    return ""
 
 
 def _matches_message_script(
@@ -166,7 +281,9 @@ def _matches_message_script(
     # reject substantial CJK text even when Cyrillic still holds a majority.
     if not _is_predominantly_cyrillic(original_message):
         return True
-    texts = [result.reply_text, *(item.reason for item in result.recommendations)]
+    texts = [item.reason for item in result.recommendations]
+    if result.reply_text:
+        texts.append(result.reply_text)
     return all(
         _is_predominantly_cyrillic(text) and not _has_substantial_cjk(text)
         for text in texts
@@ -187,22 +304,16 @@ def _has_substantial_cjk(text: str) -> bool:
     return cjk_count * 10 > letter_count
 
 
-def _fallback_result(candidates: list[MovieCandidate]) -> RecommendationResult:
-    """Return candidates plainly when the LLM cannot provide a valid response."""
-    reply_text = (
-        "Вот подходящие варианты:"
-        if candidates
-        else "К сожалению, подходящих вариантов не нашлось."
-    )
+def _ask_for_detail(message: str) -> RecommendationResult:
+    """Ask one question without presenting unselected search results."""
     return RecommendationResult(
-        reply_text=reply_text,
-        recommendations=[
-            Recommendation(
-                tmdb_id=candidate.tmdb_id,
-                reason="Подходящий вариант из результатов поиска.",
-            )
-            for candidate in candidates
-        ],
+        reply_text=(
+            "Среди найденных фильмов не вижу точного совпадения. "
+            "Что важнее всего сохранить в подборке?"
+            if _is_predominantly_cyrillic(message)
+            else "Which part of your request matters most for the recommendation?"
+        ),
+        recommendations=[],
     )
 
 

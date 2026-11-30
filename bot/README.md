@@ -2,8 +2,10 @@
 
 Send `/start`, then a text request such as `Хочу комедию до полутора часов`.
 The bot sends ordinary messages to `POST /chat` and formats replies as escaped
-Telegram HTML. Tapping 👍 or 👎 sends the card's movie ID, title and the reacting
-user's ID to `POST /feedback`. A toast confirms the reaction.
+Telegram HTML. Cards show the known catalog runtime and rating below the title.
+A clarification appears as a single question. Tapping 👍 or 👎 sends the card's
+movie ID, title and the reacting user's ID to `POST /feedback`. A toast
+confirms the reaction.
 
 ## Run
 

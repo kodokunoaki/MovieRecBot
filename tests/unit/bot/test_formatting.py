@@ -17,6 +17,8 @@ def test_formats_a_normal_response_with_multiple_cards() -> None:
                 tmdb_id=1,
                 title="Dune & Friends",
                 year=2021,
+                runtime_minutes=155,
+                vote_average=7.789,
                 reason="Эпичный <мир>.",
             ),
             MovieCard(
@@ -34,6 +36,8 @@ def test_formats_a_normal_response_with_multiple_cards() -> None:
     assert formatted.index("Вот что подойдёт") < formatted.index("<b>1.")
     assert "<b>Что посмотреть:</b>" not in formatted
     assert "<b>1. Dune &amp; Friends (2021)</b>" in formatted
+    assert "(2021)</b>\n155 мин · 7,789/10\nЭпичный" in formatted
+    assert "(год не указан)</b>\nТихая фантастика." in formatted
     assert "Эпичный &lt;мир&gt;." in formatted
     assert "<b>2. Arrival (год не указан)</b>" in formatted
 

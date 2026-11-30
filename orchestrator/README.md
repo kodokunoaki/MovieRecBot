@@ -10,8 +10,15 @@ curl -fsS http://127.0.0.1:8000/chat \
 ```
 
 `POST /chat` returns `reply_text`, `movie_cards` and `clarification_needed`.
-Each card carries a catalog ID, title, year and reason. For a clarification,
-display the question in `reply_text`.
+Each card carries a catalog ID, title, year, optional `runtime_minutes` and
+`vote_average`, and a plot reason when available. Display the numeric fields
+directly. Source titles in “similar to” requests are excluded from the results.
+If the retrieved stories do not fit, display the question in `reply_text`.
+If all unseen candidates fail the active filters, the API returns no cards,
+sets `clarification_needed` and asks which constraint to change. Reuse the
+session to provide a new limit, for example `До 120 минут`.
+
+`LLM_MAX_TOKENS` limits each structured completion to 384 output tokens by default.
 
 `POST /feedback` records a `like` or `dislike` and returns `{"status":"ok"}`.
 Send the ID and title from the displayed card.

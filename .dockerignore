@@ -8,5 +8,6 @@ htmlcov
 models
 *.gguf
 .env
+.eval/
 .idea
 .vscode

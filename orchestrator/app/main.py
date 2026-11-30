@@ -48,6 +48,7 @@ async def _lifespan(application: FastAPI) -> AsyncGenerator[None]:
             base_url=settings.llm_base_url,
             api_key=settings.llm_api_key,
             request_timeout_seconds=settings.llm_request_timeout_seconds,
+            max_tokens=settings.llm_max_tokens,
         )
     if not hasattr(application.state, "intent_extractor"):
         application.state.intent_extractor = IntentExtractor(

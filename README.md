@@ -56,6 +56,9 @@ offloaded to the GPU. First startup needs internet access to download the models
 
 Run the checks from the repository root. The integration suite needs the running
 backend, a populated catalog and the local FastEmbed model or download access.
+For a release comparison, run the [Russian chat eval](tests/eval/README.md).
+Movie cards display catalog runtime and rating. Plot requests can return a
+clarifying question when the retrieved stories do not fit.
 
 ```bash
 uv sync --all-packages --frozen

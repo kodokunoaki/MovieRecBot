@@ -102,7 +102,7 @@ def test_chat_loads_feedback_into_the_actual_prompt() -> None:
         [
             Intent(genres=["Science Fiction"]).model_dump_json(),
             '{"reply_text":"Вот варианты.","recommendations":'
-            '[{"index":1,"reason":"Космос."}]}',
+            '[{"index":1,"evidence":"A desert planet","reason":"Космос."}]}',
         ]
     )
     app = create_app(

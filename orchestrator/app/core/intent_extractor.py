@@ -8,7 +8,8 @@ from typing import get_args
 
 from pydantic import ValidationError
 
-from app.llm_client import LLMClientProtocol
+from app.core.explicit_constraints import apply_explicit_constraints
+from app.llm_client import InvalidCompletionError, LLMClientProtocol
 from shared.app.schemas import FeedbackEntry, Intent, TMDBGenre, Turn
 
 LOGGER = logging.getLogger(__name__)
@@ -55,6 +56,8 @@ _REFINEMENT_START = re.compile(
     r"(?:(?:что[- ](?:то|нибудь)|something)\s+)?"
     r"(?:ещ[её]|покороче|подлиннее|короче|длиннее|повеселее|пострашнее|"
     r"поновее|новее|страшнее|веселее|мрачнее|светлее|легче|менее|более|"
+    r"(?:снизим|снизь|увеличим|увеличь|поднимем)\s+"
+    r"(?:рейтинг\w*|оценк\w*|длительность|лимит)|"
     r"без|не|до|с\s+(?:рейтинг\w*|оценк\w*)|рейтинг\w*|"
     r"another|more|less|newer|scarier|lighter|shorter|longer|"
     r"without|under|rated|rating)\b"
@@ -85,6 +88,8 @@ class IntentExtractor:
 
     def __init__(self, llm_client: LLMClientProtocol) -> None:
         self._llm_client = llm_client
+        self._response_schema = Intent.model_json_schema()
+        self._response_schema["required"] = list(Intent.model_fields)
         self._system_prompt = _load_prompt("intent_extraction.txt")
 
     async def extract(
@@ -95,14 +100,14 @@ class IntentExtractor:
     ) -> Intent:
         """Extract an intent or return a safe clarification fallback."""
         is_refinement = _is_refinement(user_message)
-        turns = _current_request_turns(recent_turns or []) if is_refinement else []
+        turns = request_context(user_message, recent_turns or [])
         previous_intent = next(
             (
                 turn.intent
                 for turn in reversed(turns)
                 if not turn.intent.clarification_needed
             ),
-            Intent(),
+            None,
         )
         context_data = {
             "recent_turns": [turn.model_dump() for turn in turns],
@@ -118,17 +123,30 @@ class IntentExtractor:
             )
         context = json.dumps(context_data, ensure_ascii=False)
         for system_message in (self._system_prompt, self._retry_system_prompt):
-            response = await self._llm_client.complete(context, system_message)
             try:
-                intent = _normalize_genres(_parse_intent(response), user_message)
-            except (json.JSONDecodeError, InvalidIntentResponse, ValidationError):
+                response = await self._llm_client.complete(
+                    context, system_message, response_schema=self._response_schema
+                )
+                intent = apply_explicit_constraints(
+                    _normalize_genres(_parse_intent(response), user_message),
+                    user_message,
+                    previous_intent,
+                )
+            except (
+                json.JSONDecodeError,
+                InvalidCompletionError,
+                InvalidIntentResponse,
+                ValidationError,
+            ):
                 continue
             if not turns and _is_too_vague(user_message):
                 return Intent(clarification_needed=True)
             if intent.min_vote_average is not None and not _has_rating_quantity(
                 user_message
             ):
-                previous_rating = previous_intent.min_vote_average
+                previous_rating = (
+                    previous_intent.min_vote_average if previous_intent else None
+                )
                 if intent.min_vote_average != previous_rating:
                     return intent.model_copy(update={"min_vote_average": None})
             return intent
@@ -148,7 +166,10 @@ def _load_prompt(filename: str) -> str:
 def _parse_intent(response: str) -> Intent:
     """Parse a complete JSON object rather than silently applying defaults."""
     response_data = json.loads(response)
-    if not isinstance(response_data, dict) or set(response_data) != _INTENT_FIELDS:
+    if (
+        not isinstance(response_data, dict)
+        or response_data.keys() - {"plot_query"} != _INTENT_FIELDS
+    ):
         raise InvalidIntentResponse(
             "LLM intent response did not match the required shape"
         )
@@ -201,8 +222,10 @@ def _is_refinement(user_message: str) -> bool:
     return bool(_REFINEMENT_START.search(message))
 
 
-def _current_request_turns(turns: list[Turn]) -> list[Turn]:
+def request_context(message: str, turns: list[Turn]) -> list[Turn]:
     """Keep the current request and its refinements, skipping failed resets."""
+    if not _is_refinement(message):
+        return []
     for index in range(len(turns) - 1, -1, -1):
         turn = turns[index]
         if not turn.intent.clarification_needed and not _is_refinement(

@@ -68,13 +68,30 @@ class FeedbackResponse(BaseModel):
     status: Literal["ok"] = "ok"
 
 
-class MovieCard(BaseModel):
-    """A compact movie result returned to the Telegram layer."""
+class CatalogMovie(BaseModel):
+    """Identity and measured facts projected from the movie catalog."""
 
     tmdb_id: int
     title: str
     year: int | None
+    runtime_minutes: int | None = Field(default=None, gt=0)
+    vote_average: float | None = Field(default=None, ge=0, le=10)
+
+
+class MovieCard(CatalogMovie):
+    """A compact movie result returned to the Telegram layer."""
+
     reason: str = ""
+
+    def catalog_line(self) -> str:
+        """Display only known facts, preserving the catalog's rating precision."""
+        details: list[str] = []
+        if self.runtime_minutes is not None:
+            details.append(f"{self.runtime_minutes} мин")
+        if self.vote_average is not None:
+            rating = str(self.vote_average).removesuffix(".0").replace(".", ",")
+            details.append(f"{rating}/10")
+        return " · ".join(details)
 
 
 class ChatResponse(BaseModel):
@@ -93,6 +110,7 @@ class Intent(BaseModel):
     genres: list[TMDBGenre] = Field(default_factory=list)
     mood: str = ""
     similar_to: list[str] = Field(default_factory=list)
+    plot_query: str = Field(default="", max_length=500)
     exclude: list[str] = Field(default_factory=list)
     max_runtime: int | None = Field(default=None, gt=0)
     min_vote_average: float | None = Field(default=None, ge=0, le=10)
@@ -106,10 +124,7 @@ class Turn(BaseModel):
     intent: Intent
 
 
-class MovieCandidate(BaseModel):
+class MovieCandidate(CatalogMovie):
     """Internal compact representation of a Qdrant retrieval result."""
 
-    tmdb_id: int
-    title: str
-    year: int | None
     overview: str = ""

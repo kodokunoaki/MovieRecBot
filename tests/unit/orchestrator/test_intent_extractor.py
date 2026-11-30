@@ -21,7 +21,13 @@ class FakeLLMClient:
         self.system_messages: list[str | None] = []
         self.messages: list[str] = []
 
-    async def complete(self, message: str, system_message: str | None = None) -> str:
+    async def complete(
+        self,
+        message: str,
+        system_message: str | None = None,
+        *,
+        response_schema: dict[str, object] | None = None,
+    ) -> str:
         """Return the next response without using a network connection."""
         assert message
         self.system_messages.append(system_message)
@@ -65,7 +71,7 @@ def test_extract_retries_once_after_invalid_json() -> None:
         ]
     )
 
-    intent = asyncio.run(IntentExtractor(client).extract("хочу фантастику"))
+    intent = asyncio.run(IntentExtractor(client).extract("что-нибудь задумчивое"))
 
     assert intent.genres == ["Drama"]
     assert len(client.system_messages) == 2
@@ -207,7 +213,13 @@ class HistoryBiasedLLMClient:
         self.fresh_intent = fresh_intent
         self.messages: list[str] = []
 
-    async def complete(self, message: str, system_message: str | None = None) -> str:
+    async def complete(
+        self,
+        message: str,
+        system_message: str | None = None,
+        *,
+        response_schema: dict[str, object] | None = None,
+    ) -> str:
         """Copy old constraints whenever they are supplied to the fake model."""
         self.messages.append(message)
         context = json.loads(message)
@@ -308,7 +320,6 @@ def test_fresh_request_omits_history_and_feedback_on_both_attempts(
         "еще похожее",
         "хочу ещё что-нибудь похожее",
         "а что-то с рейтингом повыше 7?",
-        "покороче, до 90 минут",
         "без насилия",
         "another one like that",
         "something similar but shorter",
@@ -439,7 +450,6 @@ def test_short_colloquial_genre_does_not_depend_on_model(
     "message",
     [
         "не хочу ужастик",
-        "что-нибудь без боевиков",
         'хочу фильм "Страшилка"',
         "комедийку или боевик",
     ],
@@ -450,3 +460,94 @@ def test_slang_repair_skips_negations_titles_and_complex_requests(message: str) 
     client = FakeLLMClient([expected.model_dump_json()])
     actual = asyncio.run(IntentExtractor(client).extract(message))
     assert actual == expected
+
+
+@pytest.mark.parametrize(
+    "message, initial, genres, excluded",
+    [
+        (
+            "Посоветуй комедию с рейтингом не ниже 7.5",
+            Intent(min_vote_average=7.5),
+            ["Comedy"],
+            [],
+        ),
+        (
+            "Хочу детектив без ужасов и комедии",
+            Intent(genres=["Drama"]),
+            ["Mystery"],
+            ["Horror", "Comedy"],
+        ),
+        (
+            "Что-нибудь без боевиков",
+            Intent(genres=["Action"], exclude=["violence"]),
+            [],
+            ["violence", "Action"],
+        ),
+        ("Фильм как «Без ужасов»", Intent(genres=["Drama"]), ["Drama"], []),
+        (
+            "Хочу комедию или триллер",
+            Intent(genres=["Comedy", "Thriller"]),
+            ["Comedy", "Thriller"],
+            [],
+        ),
+    ],
+)
+def test_explicit_genre_constraints(
+    message: str, initial: Intent, genres: list[str], excluded: list[str]
+) -> None:
+    client = FakeLLMClient([initial.model_dump_json()])
+    actual = asyncio.run(IntentExtractor(client).extract(message))
+    assert actual.genres == genres
+    assert actual.exclude == excluded
+    assert actual.min_vote_average == initial.min_vote_average
+
+
+@pytest.mark.parametrize(
+    "message, minutes, rating",
+    [
+        ("До 85 минут с рейтингом от 7,5", 85, 7.5),
+        ("Рейтинг не ниже 10", None, 10),
+        ("Комедия до полутора часов", 90, None),
+        ("Что-то вроде «До 30 минут»", None, None),
+        ("Не менее 60 минут, рейтинг не выше 5", None, None),
+    ],
+)
+def test_literal_bounds_survive_missing_model_fields(
+    message: str, minutes: int | None, rating: float | None
+) -> None:
+    client = FakeLLMClient([Intent().model_dump_json()])
+    intent = asyncio.run(IntentExtractor(client).extract(message))
+    assert (intent.max_runtime, intent.min_vote_average) == (minutes, rating)
+
+
+@pytest.mark.parametrize(
+    "message,minutes,rating",
+    [
+        ("покороче, до 90 минут", 90, 7),
+        ("увеличим длительность до 120 минут", 120, 7),
+        ("давай снизим рейтинг до 6", 100, 6),
+        ("а что-то с рейтингом повыше 8?", 100, 8),
+        ("а есть что-нибудь пострашнее?", 100, 7),
+        ("давай что-то поновее", 100, 7),
+        ("не такое мрачное", 100, 7),
+        ("а что-нибудь менее известное?", 100, 7),
+        ("ещё что-нибудь похожее", 100, 7),
+    ],
+)
+def test_pure_refinement_retains_other_explicit_constraints(
+    message: str, minutes: int, rating: float
+) -> None:
+    previous = Turn(
+        user_message="Хочу фантастику без ужасов до 100 минут от 7",
+        intent=Intent(
+            genres=["Science Fiction"],
+            exclude=["Horror"],
+            max_runtime=100,
+            min_vote_average=7,
+        ),
+    )
+    client = FakeLLMClient([Intent(genres=["Drama"]).model_dump_json()])
+    actual = asyncio.run(IntentExtractor(client).extract(message, [previous]))
+    assert actual == previous.intent.model_copy(
+        update={"max_runtime": minutes, "min_vote_average": rating}
+    )

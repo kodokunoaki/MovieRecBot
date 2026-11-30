@@ -5,8 +5,13 @@ from typing import Annotated, cast
 from fastapi import APIRouter, Depends, Request
 
 from app.core.config import settings
-from app.core.intent_extractor import CLARIFYING_QUESTION, IntentExtractor
-from app.core.recommender import Recommender
+from app.core.explicit_constraints import only_catalog_constraints
+from app.core.intent_extractor import (
+    CLARIFYING_QUESTION,
+    IntentExtractor,
+    request_context,
+)
+from app.core.recommender import RecommendationResult, Recommender
 from shared.app.protocols import (
     ConversationHistoryProtocol,
     FeedbackProtocol,
@@ -19,7 +24,9 @@ from shared.app.schemas import (
     FeedbackEntry,
     FeedbackRequest,
     FeedbackResponse,
+    Intent,
     MovieCard,
+    MovieCandidate,
     Turn,
 )
 
@@ -96,38 +103,94 @@ async def chat(
             chat_request.user_id, settings.feedback_limit
         ),
     )
-    if intent.clarification_needed:
+    search_text = "\n".join(
+        [
+            *(
+                turn.user_message
+                for turn in request_context(chat_request.message, recent_turns)
+                if not turn.intent.clarification_needed
+            ),
+            chat_request.message,
+        ]
+    )
+    candidates = (
+        []
+        if intent.clarification_needed
+        else movie_retriever.retrieve(intent, seen_movie_ids, search_text=search_text)
+    )
+    if not candidates:
         await history_store.append_turn(
             chat_request.user_id, Turn(user_message=chat_request.message, intent=intent)
         )
         return ChatResponse(
-            reply_text=CLARIFYING_QUESTION,
+            reply_text=(
+                CLARIFYING_QUESTION
+                if intent.clarification_needed
+                else _no_matches_question(intent)
+            ),
             clarification_needed=True,
         )
 
-    candidates = movie_retriever.retrieve(intent, seen_movie_ids)
     recommendation_result = await recommender.recommend(
-        chat_request.message,
+        search_text,
         candidates,
     )
-    candidates_by_id = {candidate.tmdb_id: candidate for candidate in candidates}
-    movie_cards = [
-        MovieCard(
-            tmdb_id=recommendation.tmdb_id,
-            title=candidates_by_id[recommendation.tmdb_id].title,
-            year=candidates_by_id[recommendation.tmdb_id].year,
-            reason=recommendation.reason,
-        )
-        for recommendation in recommendation_result.recommendations
-    ]
-    response = ChatResponse(
-        reply_text=recommendation_result.reply_text,
-        movie_cards=movie_cards,
+    cards = _movie_cards(
+        recommendation_result, candidates, only_catalog_constraints(search_text, intent)
     )
     await history_store.append_turn(
         chat_request.user_id, Turn(user_message=chat_request.message, intent=intent)
     )
-    await seen_movies_store.add_seen_movie_ids(
-        chat_request.user_id, [card.tmdb_id for card in response.movie_cards]
+    if cards:
+        await seen_movies_store.add_seen_movie_ids(
+            chat_request.user_id, [card.tmdb_id for card in cards]
+        )
+    return ChatResponse(
+        reply_text=(
+            "По вашим условиям подходят:"
+            if cards and not recommendation_result.recommendations
+            else recommendation_result.reply_text
+        ),
+        movie_cards=cards,
+        clarification_needed=not cards,
     )
-    return response
+
+
+def _movie_cards(
+    result: RecommendationResult, candidates: list[MovieCandidate], catalog_only: bool
+) -> list[MovieCard]:
+    """Join selected titles to the catalog. Plain filter matches need no model claim."""
+    if catalog_only and not result.recommendations:
+        return [
+            MovieCard(**movie.model_dump(exclude={"overview"}))
+            for movie in candidates[:2]
+        ]
+    candidates_by_id = {candidate.tmdb_id: candidate for candidate in candidates}
+    return [
+        MovieCard(
+            tmdb_id=recommendation.tmdb_id,
+            title=candidates_by_id[recommendation.tmdb_id].title,
+            year=candidates_by_id[recommendation.tmdb_id].year,
+            runtime_minutes=candidates_by_id[recommendation.tmdb_id].runtime_minutes,
+            vote_average=candidates_by_id[recommendation.tmdb_id].vote_average,
+            reason=recommendation.reason,
+        )
+        for recommendation in result.recommendations
+    ]
+
+
+def _no_matches_question(intent: Intent) -> str:
+    """Invite the viewer to explicitly change the active constraints."""
+    if intent.max_runtime and intent.min_vote_average is not None:
+        question = (
+            "До скольких минут увеличить лимит или до какой оценки снизить рейтинг?"
+        )
+    elif intent.max_runtime:
+        question = "До скольких минут можно увеличить длительность?"
+    elif intent.min_vote_average is not None:
+        question = "До какой оценки можно снизить минимальный рейтинг?"
+    elif intent.genres or intent.exclude:
+        question = "Какие жанровые ограничения можно изменить?"
+    else:
+        question = "Какой ещё жанр или тему попробуем?"
+    return f"По этим условиям больше ничего не нашлось. {question}"

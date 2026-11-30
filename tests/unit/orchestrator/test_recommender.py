@@ -19,12 +19,21 @@ class FakeLLMClient:
         self._responses = responses
         self.messages: list[str] = []
         self.system_messages: list[str] = []
+        self.schemas: list[dict[str, object]] = []
 
-    async def complete(self, message: str, system_message: str | None = None) -> str:
+    async def complete(
+        self,
+        message: str,
+        system_message: str | None = None,
+        *,
+        response_schema: dict[str, object] | None = None,
+    ) -> str:
         """Record the prompt payload and return the next fake completion."""
         assert system_message is not None
         self.messages.append(message)
         self.system_messages.append(system_message)
+        assert response_schema is not None
+        self.schemas.append(response_schema)
         return self._responses.pop(0)
 
 
@@ -52,8 +61,8 @@ def test_recommender_maps_valid_candidate_indexes() -> None:
         [
             (
                 '{"reply_text":"Два варианта.","recommendations":['
-                '{"index":1,"reason":"Атмосферный космос."},'
-                '{"index":99,"reason":"Выдуманный фильм."}]}'
+                '{"index":1,"evidence":"A desert planet","reason":"Атмосферный космос."},'
+                '{"index":99,"evidence":"A hidden city","reason":"Выдуманный фильм."}]}'
             )
         ]
     )
@@ -62,30 +71,32 @@ def test_recommender_maps_valid_candidate_indexes() -> None:
         Recommender(client).recommend("хочу атмосферную фантастику", _candidates())
     )
 
-    assert result.reply_text == "Два варианта."
+    assert result.reply_text == "Вот что может подойти:"
     assert [(item.tmdb_id, item.reason) for item in result.recommendations] == [
         (438631, "Атмосферный космос.")
     ]
     assert "overview" in client.messages[0]
     assert '"index": 1' in client.messages[0]
     assert "tmdb_id" not in client.messages[0]
-    assert "runtime_minutes" not in client.messages[0]
+    assert "runtime_minutes" in client.messages[0]
+    choices = client.schemas[0]["properties"]["recommendations"]
+    assert choices["maxItems"] == 2
+    variants = choices["items"]["anyOf"]
+    assert variants[1]["properties"]["index"] == {"const": 2}
+    assert variants[1]["properties"]["evidence"]["enum"] == [_candidates()[1].overview]
 
 
 def test_recommender_logs_invalid_replies_before_using_fallback(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Repeated invalid JSON returns a short intro and fallback reasons."""
+    """Repeated invalid JSON asks for clarification instead of endorsing the pool."""
     client = FakeLLMClient(["not json", "{}"])
     caplog.set_level(logging.DEBUG, logger="app.core.recommender")
 
     result = asyncio.run(Recommender(client).recommend("что посмотреть", _candidates()))
 
-    assert result.reply_text == "Вот подходящие варианты:"
-    assert [(item.tmdb_id, item.reason) for item in result.recommendations] == [
-        (438631, "Подходящий вариант из результатов поиска."),
-        (157336, "Подходящий вариант из результатов поиска."),
-    ]
+    assert result.reply_text.endswith("?")
+    assert not result.recommendations
     assert "not json" in caplog.text
     assert "{}" in caplog.text
 
@@ -96,8 +107,80 @@ def test_recommender_keeps_full_reply_when_no_candidates_exist() -> None:
 
     result = asyncio.run(Recommender(client).recommend("что посмотреть", []))
 
-    assert result.reply_text == "К сожалению, подходящих вариантов не нашлось."
+    assert result.reply_text.endswith("?")
+    assert not client.messages
     assert result.recommendations == []
+
+
+def test_reason_keeps_plot_and_omits_invented_minutes_and_rating() -> None:
+    reply = json.dumps(
+        {
+            "reply_text": "Фильмы с рейтингом девять.",
+            "recommendations": [
+                {
+                    "index": 1,
+                    "evidence": "A desert planet",
+                    "reason": "Фильм длится 102 минуты. Две семьи борются за власть. Рейтинг 8,5.",
+                }
+            ],
+        }
+    )
+    result = asyncio.run(
+        Recommender(FakeLLMClient([reply])).recommend(
+            "Хочу фантастику покороче", _candidates()
+        )
+    )
+    assert result.recommendations[0].reason == "Две семьи борются за власть."
+    assert "рейтинг" not in result.reply_text.lower()
+
+
+def test_quote_from_another_candidate_is_rejected_and_repaired() -> None:
+    def selection(index: int) -> str:
+        return json.dumps(
+            {
+                "reply_text": "Кино про космос.",
+                "recommendations": [
+                    {
+                        "index": index,
+                        "evidence": "Astronauts seek a new home",
+                        "reason": "Астронавты ищут новый дом.",
+                    }
+                ],
+            }
+        )
+
+    client = FakeLLMClient([selection(1), selection(2)])
+    result = asyncio.run(
+        Recommender(client).recommend("Хочу про космос", _candidates())
+    )
+    assert [c.tmdb_id for c in result.recommendations] == [157336]
+    assert len(client.messages) == 2
+
+
+@pytest.mark.parametrize(
+    "selections",
+    [
+        [],
+        [
+            {
+                "index": 1,
+                "evidence": "A desert planet",
+                "reason": "Фильм не связан с темой запроса.",
+            }
+        ],
+    ],
+)
+def test_deliberate_rejection_is_a_question_without_another_call(
+    selections: list[dict[str, object]],
+) -> None:
+    client = FakeLLMClient(
+        [json.dumps({"reply_text": "Вот варианты.", "recommendations": selections})]
+    )
+    result = asyncio.run(
+        Recommender(client).recommend("Фильм о лингвисте", _candidates())
+    )
+    assert result.recommendations == [] and result.reply_text.count("?") == 1
+    assert len(client.messages) == 1
 
 
 @pytest.mark.parametrize(
@@ -137,7 +220,7 @@ def test_wrong_language_retries_once_then_falls_back(
         {
             "reply_text": reply_text,
             "recommendations": [
-                {"index": index, "reason": reason}
+                {"index": index, "evidence": "A desert planet", "reason": reason}
                 for index, reason in enumerate(reasons, start=1)
             ],
         },
@@ -156,11 +239,8 @@ def test_wrong_language_retries_once_then_falls_back(
     assert "same language as original_user_message" in client.system_messages[1]
     assert "Cyrillic language guard on attempt 1" in caplog.text
     assert "Cyrillic language guard on attempt 2" in caplog.text
-    assert result.reply_text == "Вот подходящие варианты:"
-    assert [(item.tmdb_id, item.reason) for item in result.recommendations] == [
-        (438631, "Подходящий вариант из результатов поиска."),
-        (157336, "Подходящий вариант из результатов поиска."),
-    ]
+    assert result.reply_text.endswith("?")
+    assert not result.recommendations
 
 
 @pytest.mark.parametrize("first_response", ["not json", "wrong language"])
@@ -169,13 +249,13 @@ def test_corrective_retry_accepts_russian_response(first_response: str) -> None:
     if first_response == "wrong language":
         first_response = (
             '{"reply_text":"Here are some movies:","recommendations":'
-            '[{"index":1,"reason":"An atmospheric science-fiction film."}]}'
+            '[{"index":1,"evidence":"A desert planet","reason":"An atmospheric science-fiction film."}]}'
         )
     client = FakeLLMClient(
         [
             first_response,
             '{"reply_text":"Вот что может подойти:","recommendations":'
-            '[{"index":1,"reason":"Атмосферная фантастика о далёкой планете."}]}',
+            '[{"index":1,"evidence":"A desert planet","reason":"Атмосферная фантастика о далёкой планете."}]}',
         ]
     )
 
@@ -198,7 +278,7 @@ def test_corrective_retry_accepts_russian_response(first_response: str) -> None:
             "Вот что может подойти:",
             "Dune — атмосферная фантастика о борьбе за далёкую планету.",
         ),
-        ("recommend science fiction", "Here are some movies:", "Atmospheric sci-fi."),
+        ("recommend science fiction", "Here are some options:", "Atmospheric sci-fi."),
         ("推荐科幻电影", "这些电影适合你：", "科幻实验可能导致时空改变。"),
     ],
 )
@@ -211,7 +291,9 @@ def test_same_language_response_passes_without_retry(
             json.dumps(
                 {
                     "reply_text": reply_text,
-                    "recommendations": [{"index": 1, "reason": reason}],
+                    "recommendations": [
+                        {"index": 1, "evidence": "A desert planet", "reason": reason}
+                    ],
                 },
                 ensure_ascii=False,
             )

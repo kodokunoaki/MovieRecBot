@@ -46,13 +46,18 @@ re-embedding the catalog.
    receive turns from the current topic and recent reactions as soft preferences.
    The LLM returns a validated `Intent`. Invalid output gets one corrective
    retry. If clarification is needed, the response contains a question and no cards.
-2. The retriever embeds the mood, reference titles and genres. Qdrant applies
-   available genre, maximum runtime and minimum rating filters and excludes
-   shown IDs. With fewer than three filtered matches it searches once more,
-   keeping only the shown-ID exclusion.
-3. The second LLM call receives the current message and numbered candidates
-   with title, year and a short overview. The orchestrator maps valid indexes
-   back to catalog IDs. Invalid output gets one retry, then a plain list.
+2. The retriever embeds the viewer's wording and, when available, the English
+   plot phrase or mood from intent extraction. It interleaves the two rankings
+   inside one candidate limit. Matches on multiple plot terms in the overview
+   or catalog keywords take precedence over single-word matches. Both searches
+   apply the same genre, runtime, rating, exclusion and seen-ID filters.
+   Reference titles are excluded.
+   An empty pool prompts the viewer to change a constraint.
+3. The second LLM call selects from numbered candidates. Each selection must
+   cite a passage from that candidate's overview. Only the plot sentence and
+   catalog fields reach the viewer. A deliberate empty choice prompts a question.
+   Invalid output gets one retry. For requests entirely covered by verified
+   catalog filters, the API can still show matching cards with their facts.
 4. Redis stores the user message and intent, and marks returned cards as shown.
    `POST /feedback` replaces the user's earlier reaction to that movie.
    Defaults are five recent turns, ten reactions and a 24-hour inactivity TTL.
