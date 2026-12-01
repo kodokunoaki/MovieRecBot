@@ -11,10 +11,12 @@ from shared.app.schemas import ChatResponse, MovieCandidate
 
 activate_service_app("orchestrator")
 
+from app.core.config import settings  # noqa: E402
 from app.core.intent_extractor import IntentExtractor  # noqa: E402
 from app.core.retriever import QdrantRetriever  # noqa: E402
 from app.core.recommender import Recommender  # noqa: E402
 from app.llm_client import LlamaCppClient  # noqa: E402
+from app.synopsis_translator import CatalogTranslator  # noqa: E402
 from shared.app.qdrant_store import QdrantStore  # noqa: E402
 
 
@@ -189,3 +191,32 @@ def test_live_vague_quality_request_has_no_rating_threshold() -> None:
 
     assert intent.clarification_needed is False
     assert intent.min_vote_average is None
+
+
+@pytest.mark.integration
+def test_viewing_mood_prefers_a_gentle_story_over_literal_weather() -> None:
+    pool = [
+        MovieCandidate(
+            tmdb_id=1,
+            title="Night Road",
+            year=2015,
+            overview="In pouring rain a murderer traps a driver and hunts her through the night.",
+        ),
+        MovieCandidate(
+            tmdb_id=2,
+            title="The Neighbours",
+            year=2012,
+            overview="A lonely gardener befriends his neighbours. Together they turn a neglected park into a community garden.",
+        ),
+    ]
+    selector = Recommender(
+        LlamaCppClient("http://localhost:8081", "not-needed", 120),
+        CatalogTranslator(settings.synopsis_cache_dir),
+    )
+    result = asyncio.run(
+        selector.recommend(
+            "Хочется уютного и доброго кино после тяжёлого дня, за окном дождь.", pool
+        )
+    )
+    assert [r.tmdb_id for r in result.recommendations] == [2]
+    assert result.recommendations[0].reason.strip()

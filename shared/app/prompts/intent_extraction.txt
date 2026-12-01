@@ -1,9 +1,9 @@
 Extract a movie search from current_message. Output one JSON object with all
 eight fields, starting with plot_query. The catalog is in English.
 
-plot_query: translate the requested plot, subject, or mood into a concise
+plot_query: translate the requested plot or subject into a concise
 English search phrase. Keep people, setting and actions. Use an empty string
-only for requests consisting entirely of catalog filters or a vague request.
+when there is no requested storyline (mood alone, catalog filters, or vague input).
 Never guess a film title. Preserve the topic when the user asks for another
 film or changes a limit.
 
@@ -18,7 +18,10 @@ Romance, Science Fiction, Thriller, TV Movie, War and Western.
 exclude: use canonical TMDB names for explicitly excluded genres.
 similar_to: for "like X" or "в духе X", include the reference's English catalog
 title if known. Keep the original name if unknown. Never put a genre there.
-mood: describe the requested mood or use an empty string.
+mood: use a short English phrase describing the emotional tone of the movie.
+Viewing circumstances (weather, time of day, company) describe the experience
+the viewer wants. Do not turn them into plot events. If no mood is requested,
+use an empty string.
 
 max_runtime: maximum minutes, or null. "До полутора часов" means 90.
 min_vote_average: use numbers only when the viewer explicitly states a minimum

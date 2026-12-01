@@ -131,13 +131,17 @@ async def chat(
             clarification_needed=True,
         )
 
-    recommendation_result = await recommender.recommend(
-        search_text,
-        candidates,
-    )
-    cards = _movie_cards(
-        recommendation_result, candidates, only_catalog_constraints(search_text, intent)
-    )
+    if only_catalog_constraints(search_text, intent):
+        recommendation_result = await recommender.describe_movies(candidates)
+    else:
+        recommendation_result = await recommender.recommend(search_text, candidates)
+        if not recommendation_result.recommendations and only_catalog_constraints(
+            search_text, intent, allow_general_taste=True
+        ):
+            # A broad preference such as "atmospheric" already influenced retrieval.
+            # Specific plots and emotional tones still require selector evidence.
+            recommendation_result = await recommender.describe_movies(candidates)
+    cards = _movie_cards(recommendation_result, candidates)
     await history_store.append_turn(
         chat_request.user_id, Turn(user_message=chat_request.message, intent=intent)
     )
@@ -146,25 +150,16 @@ async def chat(
             chat_request.user_id, [card.tmdb_id for card in cards]
         )
     return ChatResponse(
-        reply_text=(
-            "По вашим условиям подходят:"
-            if cards and not recommendation_result.recommendations
-            else recommendation_result.reply_text
-        ),
+        reply_text=recommendation_result.reply_text,
         movie_cards=cards,
         clarification_needed=not cards,
     )
 
 
 def _movie_cards(
-    result: RecommendationResult, candidates: list[MovieCandidate], catalog_only: bool
+    result: RecommendationResult, candidates: list[MovieCandidate]
 ) -> list[MovieCard]:
     """Join selected titles to the catalog. Plain filter matches need no model claim."""
-    if catalog_only and not result.recommendations:
-        return [
-            MovieCard(**movie.model_dump(exclude={"overview"}))
-            for movie in candidates[:2]
-        ]
     candidates_by_id = {candidate.tmdb_id: candidate for candidate in candidates}
     return [
         MovieCard(

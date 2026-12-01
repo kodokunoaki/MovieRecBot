@@ -51,13 +51,19 @@ re-embedding the catalog.
    inside one candidate limit. Matches on multiple plot terms in the overview
    or catalog keywords take precedence over single-word matches. Both searches
    apply the same genre, runtime, rating, exclusion and seen-ID filters.
-   Reference titles are excluded.
+   Reference titles are excluded. For requests covered entirely by catalog
+   filters, retrieval embeds the requested genre and ranks its neighbours by
+   rating and semantic position. Exclusions remain in the database filter.
    An empty pool prompts the viewer to change a constraint.
-3. The second LLM call selects from numbered candidates. Each selection must
-   cite a passage from that candidate's overview. Only the plot sentence and
-   catalog fields reach the viewer. A deliberate empty choice prompts a question.
-   Invalid output gets one retry. For requests entirely covered by verified
-   catalog filters, the API can still show matching cards with their facts.
+3. For Russian plot or mood requests the selector cites a passage from a
+   numbered candidate and can ask a question if none fits. Requests covered
+   by catalog filters skip that call. The orchestrator recovers one complete
+   catalog sentence per film. Qwen can shorten long English passages. An int8
+   OPUS-MT model translates each individual sentence on CPU. An unusable
+   translation gets a single-film writing prompt. Runtime and rating come
+   directly from the catalog. For an explicit genre with a broad preference
+   such as “atmospheric”, the ranked genre matches can still be shown when
+   the selector abstains.
 4. Redis stores the user message and intent, and marks returned cards as shown.
    `POST /feedback` replaces the user's earlier reaction to that movie.
    Defaults are five recent turns, ten reactions and a 24-hour inactivity TTL.

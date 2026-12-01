@@ -4,12 +4,15 @@ import argparse
 import csv
 import json
 from collections import Counter, defaultdict
+from math import ceil
 from pathlib import Path
+from statistics import median
 from random import SystemRandom
 from zipfile import BadZipFile
 
 from tests.eval.capture import Result, cases, violations
 from tests.eval.workbook import (
+    AXES,
     CATALOG_SEPARATOR,
     csv_rows,
     export_workbook,
@@ -60,6 +63,24 @@ def answer(row: Result) -> str:
     return "\n".join(lines)
 
 
+def metrics(rows: list[Result]) -> dict[str, int | float | None]:
+    """Describe card coverage and successful POST latency (excluding catalog reads)."""
+    cards = [c for row in rows if row.reply for c in row.reply.movie_cards]
+    missing = sum(not c.reason.strip() for c in cards)
+    times = sorted(
+        row.latency_ms for row in rows if row.reply and row.latency_ms is not None
+    )
+    return {
+        "cards": len(cards),
+        "missing_descriptions": missing,
+        "missing_description_rate": missing / len(cards) if cards else None,
+        "failed_cases": sum(bool(row.errors) for row in rows),
+        "timed_replies": len(times),
+        "median_ms": median(times) if times else None,
+        "p95_ms": times[ceil(0.95 * len(times)) - 1] if times else None,
+    }
+
+
 def prepare(baseline: Path, candidate: Path, directory: Path) -> None:
     """Randomize the A/B positions independently and save the key separately."""
     old, new = load_run(baseline), load_run(candidate)
@@ -69,7 +90,7 @@ def prepare(baseline: Path, candidate: Path, directory: Path) -> None:
     random = SystemRandom()
     with (directory / "ballot.csv").open("x", encoding="utf-8-sig", newline="") as file:
         writer = csv.writer(file)
-        writer.writerow(["id", "запросы по порядку", "A", "B", "выбор", "заметка"])
+        writer.writerow(["id", "запросы по порядку", "A", "B", *AXES, "заметка"])
         for number, (before, after) in enumerate(zip(old, new, strict=True), 1):
             ident = str(number)
             case = before.case
@@ -77,20 +98,30 @@ def prepare(baseline: Path, candidate: Path, directory: Path) -> None:
             history.append(case.message)
             choices[ident] = random.choice(["A", "B"])
             a, b = (after, before) if choices[ident] == "A" else (before, after)
-            writer.writerow([ident, "\n".join(history), answer(a), answer(b), "", ""])
-    key = {"candidate": choices, "failed_cases": sum(bool(row.errors) for row in new)}
+            writer.writerow(
+                [ident, "\n".join(history), answer(a), answer(b), "", "", ""]
+            )
+    key = {
+        "candidate": choices,
+        "axes": AXES,
+        "failed_cases": sum(bool(row.errors) for row in new),
+    }
+    report = {"baseline": metrics(old), "candidate": metrics(new)}
+    (directory / "metrics.json").write_text(
+        json.dumps(report, indent=2) + "\n", encoding="utf-8"
+    )
     (directory / "key.json").write_text(json.dumps(key), encoding="utf-8")
     export_workbook(directory / "ballot.csv", directory / "ballot.xlsx")
 
 
-def _votes(path: Path) -> list[tuple[str, str]]:
+def _votes(path: Path, axes: tuple[str, ...]) -> list[tuple[str, ...]]:
     if path.suffix.lower() == ".xlsx":
-        return workbook_votes(path)
+        return workbook_votes(path, axes)
     with path.open(encoding="utf-8-sig", newline="") as file:
         reader = csv_rows(file)
-        if not {"id", "выбор"}.issubset(reader.fieldnames or []):
-            raise ValueError("Expected ballot columns id and выбор")
-        return [(row["id"], row["выбор"] or "") for row in reader]
+        if not {"id", *axes}.issubset(reader.fieldnames or []):
+            raise ValueError(f"Expected ballot columns: id, {', '.join(axes)}")
+        return [tuple(row[k] or "" for k in ("id", *axes)) for row in reader]
 
 
 def score(path: Path) -> bool:
@@ -102,27 +133,31 @@ def score(path: Path) -> bool:
     key = json.loads((path.parent / "key.json").read_text("utf-8"))
     sides = key["candidate"]
     counted: set[str] = set()
-    totals: Counter[str] = Counter()
-    for ident, vote in _votes(path):
-        vote = vote.strip().upper()
-        if vote == "НИЧЬЯ":
-            vote = "="
-        if ident not in sides or ident in counted or vote not in {"A", "B", "="}:
-            raise ValueError(f"{ident}: expected one vote (A, B or ничья)")
+    axes = tuple(key.get("axes", ["выбор"]))
+    totals = {axis: Counter() for axis in axes}
+    for ident, *votes in _votes(path, axes):
+        if ident not in sides or ident in counted:
+            raise ValueError(f"{ident}: expected one vote per axis and case")
         counted.add(ident)
-        if vote == "=":
-            totals["tie"] += 1
-        elif vote == sides[ident]:
-            totals["candidate"] += 1
-        else:
-            totals["baseline"] += 1
+        for axis, raw in zip(axes, votes, strict=True):
+            vote = raw.strip().upper()
+            if vote in {"НИЧЬЯ", "="}:
+                outcome = "tie"
+            elif vote in {"A", "B"}:
+                outcome = "candidate" if vote == sides[ident] else "baseline"
+            else:
+                raise ValueError(f"{ident} ({axis}): expected one vote (A, B or ничья)")
+            totals[axis][outcome] += 1
     if counted != set(sides):
         raise ValueError("Missing case IDs in ballot")
-    print(
-        f"candidate {totals['candidate']}, baseline {totals['baseline']}, "
-        f"ties {totals['tie']}, failed automatic cases {key['failed_cases']}"
-    )
-    return key["failed_cases"] == 0 and totals["candidate"] > totals["baseline"]
+    margins = []
+    for axis, tally in totals.items():
+        print(
+            f"{axis}: candidate {tally['candidate']}, baseline {tally['baseline']}, ties {tally['tie']}"
+        )
+        margins.append(tally["candidate"] - tally["baseline"])
+    print(f"failed automatic cases {key['failed_cases']}")
+    return key["failed_cases"] == 0 and min(margins) >= 0 and max(margins) > 0
 
 
 def main() -> None:

@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     llm_api_key: str = "not-needed"
     llm_request_timeout_seconds: float = Field(default=120.0, gt=0)
     llm_max_tokens: int = Field(default=384, gt=0)
+    llm_temperature: float = Field(default=0.25, ge=0, le=2)
+    synopsis_cache_dir: str = "/tmp/fastembed_cache"
     embedding_model_name: str = "intfloat/multilingual-e5-small"
     qdrant_url: str = "http://qdrant:6333"
     retrieval_top_k: int = Field(default=5, gt=0)

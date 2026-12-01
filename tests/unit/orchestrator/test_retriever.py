@@ -207,3 +207,38 @@ def test_multiple_plot_terms_separate_a_match_from_a_single_word_distractor() ->
         search_text="Скрипач в море",
     )
     assert [movie.tmdb_id for movie in hits] == [2]
+
+
+def test_catalog_requests_embed_positive_genre_and_keep_the_exclusions() -> None:
+    store = Mock(spec=VectorSearchProtocol)
+    store.search.return_value = [
+        {**_payload(1, "Less liked", 2010), "vote_average": 4.1},
+        {**_payload(2, "Well liked", 2012), "vote_average": 7.8},
+    ]
+    embedding = FakeEmbeddingClient()
+    hits = QdrantRetriever(embedding, store, 5).retrieve(
+        Intent(genres=["Family"], exclude=["Animation"]),
+        search_text="Посоветуй семейный фильм, только без анимации.",
+    )
+    assert (
+        "Family" in embedding.received_text
+        and "Animation" not in embedding.received_text
+    )
+    assert store.search.call_count == 1
+    assert "Animation" in store.search.call_args.args[-1].must_not[0].match.any
+    assert [c.tmdb_id for c in hits] == [2, 1]
+
+
+def test_viewing_occasion_does_not_turn_into_weather_in_the_plot() -> None:
+    store = Mock(spec=VectorSearchProtocol)
+    store.search.return_value = []
+    embedding = FakeEmbeddingClient()
+    retriever = QdrantRetriever(embedding, store, 5)
+    intent = Intent(plot_query="a rainy evening", mood="calm")
+    retriever.retrieve(intent, search_text="Посоветуй доброе кино на вечер")
+    assert embedding.received_text == "query: Посоветуй доброе кино"
+    assert store.search.call_count == 2
+    retriever.retrieve(intent, search_text="Доброе кино на вечер про дождь")
+    assert embedding.received_text.endswith("про дождь")
+    retriever.retrieve(intent, search_text="Не хочу уютное кино на вечер")
+    assert embedding.received_text == "query: Не хочу уютное кино на вечер"

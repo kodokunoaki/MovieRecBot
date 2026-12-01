@@ -4,6 +4,7 @@ import argparse
 import json
 from contextlib import closing
 from pathlib import Path
+from time import perf_counter
 from typing import Literal
 from uuid import uuid4
 
@@ -46,6 +47,7 @@ class Result(BaseModel):
     reply: ChatResponse | None
     facts: dict[int, Facts]
     errors: list[str]
+    latency_ms: int | None = Field(default=None, ge=0)
 
 
 def cases() -> list[Case]:
@@ -121,8 +123,10 @@ def capture_one(
 ) -> Result:
     """Send a single real turn and look up its displayed IDs independently."""
     request = ChatRequest(user_id=user_id, message=case.message)
+    started = perf_counter()
     try:
         response = client.post("/chat", json=request.model_dump())
+        elapsed = round((perf_counter() - started) * 1000)
         response.raise_for_status()
         reply = ChatResponse.model_validate_json(response.content)
     except (httpx.HTTPError, ValidationError) as exc:
@@ -132,7 +136,13 @@ def capture_one(
             if isinstance(exc, httpx.HTTPStatusError)
             else type(exc).__name__
         )
-        return Result(case=case, reply=None, facts={}, errors=[error])
+        return Result(
+            case=case,
+            reply=None,
+            facts={},
+            errors=[error],
+            latency_ms=round((perf_counter() - started) * 1000),
+        )
     ids = [card.tmdb_id for card in reply.movie_cards]
     facts: dict[int, Facts] = {}
     if ids:
@@ -141,7 +151,11 @@ def capture_one(
         )
         facts = {int(p.id): Facts.model_validate(p.payload) for p in points}
     return Result(
-        case=case, reply=reply, facts=facts, errors=violations(case, reply, facts, seen)
+        case=case,
+        reply=reply,
+        facts=facts,
+        latency_ms=elapsed,
+        errors=violations(case, reply, facts, seen),
     )
 
 

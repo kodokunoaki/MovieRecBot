@@ -10,18 +10,15 @@
 - [x] 7b — Per-movie reactions, follow-up context and colloquial genre handling.
 - [x] 8 — Russian chat evaluation, hard catalog filters and explicit relaxation.
 - [x] 9 — Catalog facts in cards, plot-aware retrieval and clarification for unsuitable candidates.
+- [x] 10 — One catalog-based Russian plot sentence for recommended films, including genre, runtime and rating requests.
+- [x] 11 — Mood and audience ranking with checks for a rainy evening, comedy without romance and family films without animation.
+- [x] 12 — Completed blind comparison with separate votes for selection and wording, plus missing descriptions and local response latency.
 
 The Telegram conversation and feedback buttons were verified manually on
 2026-10-07. Automated checks live in [unit tests](tests/unit) and
 [integration tests](tests/integration).
 
-## Next goals
+## Next goal
 
-- [ ] 10 — Give each movie card with a usable synopsis one concrete plot sentence
-  in natural Russian, including cards returned by genre, runtime or rating alone.
-- [ ] 11 — Improve selection for mood and audience preferences. Recheck the
-  rainy-evening film, comedy without romance and live-action family film cases.
-- [ ] 12 — Score film relevance and Russian prose separately in the blind eval.
-  Track missing descriptions and response latency on the reference machine.
 - [ ] 13 — Cap input length and per-user request rate before calling the local
   model. Test that untrusted text cannot bypass validated catalog filters.

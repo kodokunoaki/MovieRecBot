@@ -54,6 +54,7 @@ class LlamaCppClient:
         payload: dict[str, object] = {
             "messages": messages,
             "max_tokens": self._max_tokens,
+            "temperature": settings.llm_temperature,
         }
         if response_schema is not None:
             payload["response_format"] = {

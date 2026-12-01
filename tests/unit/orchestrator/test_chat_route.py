@@ -9,6 +9,7 @@ from tests.service_imports import activate_service_app
 
 activate_service_app("orchestrator")
 
+from app.core.explicit_constraints import only_catalog_constraints  # noqa: E402
 from app.core.intent_extractor import IntentExtractor  # noqa: E402
 from app.core.recommender import Recommender  # noqa: E402
 from app.main import create_app  # noqa: E402
@@ -257,11 +258,12 @@ def test_topic_followup_reaches_both_stages_and_abstention_marks_no_cards() -> N
     assert store.shown_batches == [] and store.turns[-1].intent.max_runtime == 95
 
 
-def test_verified_catalog_only_match_survives_a_model_abstention() -> None:
+def test_verified_catalog_only_match_gets_a_synopsis_on_retry() -> None:
     client = StubLLMClient(
         [
             Intent(genres=["Science Fiction"]).model_dump_json(),
-            '{"reply_text":"?","recommendations":[]}',
+            '{"ru":"Недостоверно: рейтинг 9."}',
+            '{"ru":"Пустынная планета оказывается в центре конфликта."}',
         ]
     )
     store = FakeSessionStore()
@@ -282,5 +284,53 @@ def test_verified_catalog_only_match_survives_a_model_abstention() -> None:
     assert (card["runtime_minutes"], card["vote_average"], card["reason"]) == (
         155,
         7.789,
-        "",
+        "Пустынная планета оказывается в центре конфликта.",
+    )
+
+
+@pytest.mark.parametrize(
+    ("request_text", "intent", "expected"),
+    [
+        ("Хочу фильм до 90 минут", Intent(max_runtime=90), True),
+        ("Что-нибудь с рейтингом от 7", Intent(min_vote_average=7), True),
+        ("Кино про космос до 90 минут", Intent(max_runtime=90), False),
+        (
+            "Хочу уютную комедию до 90 минут",
+            Intent(genres=["Comedy"], max_runtime=90),
+            False,
+        ),
+        ("Хочу фильм", Intent(), False),
+    ],
+)
+def test_catalog_writing_requires_filters_to_cover_the_whole_request(
+    request_text: str, intent: Intent, expected: bool
+) -> None:
+    assert only_catalog_constraints(request_text, intent) == expected
+
+
+def test_atmospheric_genre_abstention_uses_the_mood_ranked_filtered_pool() -> None:
+    client = StubLLMClient(
+        [
+            Intent(max_runtime=180).model_dump_json(),
+            '{"recommendations":[]}',
+            '{"ru":"Семья попадает на пустынную планету."}',
+        ]
+    )
+    store = FakeSessionStore()
+    app = create_app(
+        client,
+        StubMovieRetriever(),
+        IntentExtractor(client),
+        Recommender(client),
+        history_store=store,
+        seen_movies_store=store,
+        feedback_store=store,
+    )
+    reply = asyncio.run(
+        _post_chat(app, "Хочу атмосферное фантастическое кино, не длиннее 3 часов")
+    ).json()
+    assert [card["tmdb_id"] for card in reply["movie_cards"]] == [438631]
+    assert not reply["clarification_needed"]
+    assert not only_catalog_constraints(
+        "Хочу мрачный детектив", Intent(genres=["Mystery"]), allow_general_taste=True
     )

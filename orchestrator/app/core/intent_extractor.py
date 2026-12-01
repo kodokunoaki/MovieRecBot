@@ -8,7 +8,7 @@ from typing import get_args
 
 from pydantic import ValidationError
 
-from app.core.explicit_constraints import apply_explicit_constraints
+from app.core.explicit_constraints import apply_explicit_constraints, colloquial_genre
 from app.llm_client import InvalidCompletionError, LLMClientProtocol
 from shared.app.schemas import FeedbackEntry, Intent, TMDBGenre, Turn
 
@@ -64,18 +64,6 @@ _REFINEMENT_START = re.compile(
 )
 _CANONICAL_GENRES: dict[str, TMDBGenre] = {
     genre.casefold(): genre for genre in get_args(TMDBGenre)
-}
-_COLLOQUIAL_REQUEST = re.compile(
-    r"^(?:(?:хочу(?:\s+посмотреть)?|посоветуй|порекомендуй|подбери|давай)\s+)?"
-    r"(?:(?:что[- ](?:то|нибудь))\s+(?:из\s+)?)?"
-    r"(?P<genre>ужастик\w*|страшилк\w*|боевик\w*|мультик\w*|комедийк\w*)$"
-)
-_COLLOQUIAL_GENRES: dict[str, TMDBGenre] = {
-    "ужастик": "Horror",
-    "страшилк": "Horror",
-    "боевик": "Action",
-    "мультик": "Animation",
-    "комедийк": "Comedy",
 }
 
 
@@ -185,13 +173,8 @@ def _is_too_vague(user_message: str) -> bool:
 def _normalize_genres(intent: Intent, user_message: str) -> Intent:
     """Repair short slang requests and exact misplaced canonical genre labels."""
     message = user_message.casefold().strip(" .!?,:;")
-    slang_request = _COLLOQUIAL_REQUEST.fullmatch(message)
-    if slang_request:
-        genre = next(
-            genre
-            for stem, genre in _COLLOQUIAL_GENRES.items()
-            if slang_request["genre"].startswith(stem)
-        )
+    genre = colloquial_genre(message)
+    if genre:
         return intent.model_copy(
             update={"genres": [genre], "similar_to": [], "clarification_needed": False}
         )

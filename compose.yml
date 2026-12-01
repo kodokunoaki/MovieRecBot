@@ -57,6 +57,8 @@ services:
       LLM_API_KEY: ${LLM_API_KEY:-not-needed}
       LLM_REQUEST_TIMEOUT_SECONDS: ${LLM_REQUEST_TIMEOUT_SECONDS:-120}
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-384}
+      LLM_TEMPERATURE: ${LLM_TEMPERATURE:-0.25}
+      SYNOPSIS_CACHE_DIR: ${SYNOPSIS_CACHE_DIR:-/tmp/fastembed_cache}
       EMBEDDING_MODEL_NAME: ${EMBEDDING_MODEL_NAME:-intfloat/multilingual-e5-small}
       HF_TOKEN: ${HF_TOKEN:-}
       QDRANT_URL: ${QDRANT_URL:-http://qdrant:6333}

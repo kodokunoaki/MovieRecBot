@@ -6,7 +6,8 @@ from typing import Any
 
 from qdrant_client.http import models
 
-from app.core.explicit_constraints import excluded_tmdb_genres
+from app.core.explicit_constraints import excluded_tmdb_genres, only_catalog_constraints
+from app.core.viewing_mood import GENTLE_STORY, gentle_viewing_text
 from shared.app.protocols import EmbeddingClientProtocol, VectorSearchProtocol
 from shared.app.schemas import Intent, MovieCandidate
 
@@ -19,6 +20,13 @@ MOVIE_CANDIDATE_PAYLOAD_FIELDS = [
     "vote_average",
     "keywords",
 ]
+
+_GENRE_STORY = {
+    "Family": (
+        "Children and their family share an adventure and solve a problem together."
+    ),
+    "Comedy": "An amusing story about characters caught in a funny misunderstanding.",
+}
 
 _STOP_WORDS = frozenset(
     "the and for with this that who what where which when from into about "
@@ -61,22 +69,44 @@ class QdrantRetriever:
         semantic = intent.plot_query.strip() or (
             intent.mood.strip() if search_text else ""
         )
-        queries = dict.fromkeys(filter(None, (semantic, original)))
+        catalog_only = bool(
+            search_text and only_catalog_constraints(search_text, intent)
+        )
+        gentle_occasion = "" if intent.similar_to else gentle_viewing_text(original)
+        if gentle_occasion:
+            # The entire request concerns a viewing experience. Synopses often
+            # express this tone through friendships and people helping one another.
+            queries = [GENTLE_STORY, gentle_occasion]
+        elif catalog_only:
+            # Exclusions already live in the Qdrant filter. Embedding a negated genre
+            # can retrieve stories about the very topic the viewer wants to avoid.
+            genres = ", ".join(intent.genres) or "feature"
+            queries = [f"A {genres} film. {_GENRE_STORY.get(genres, '')}".strip()]
+        else:
+            queries = list(dict.fromkeys(filter(None, (semantic, original))))
         query_filter = _filter_from_intent(intent, seen_movie_ids or set())
         rankings = [
             self._vector_store.search(
                 self._embedding_client.embed(f"query: {query}"),
-                self._retrieval_top_k,
+                self._retrieval_top_k * 3 if catalog_only else self._retrieval_top_k,
                 MOVIE_CANDIDATE_PAYLOAD_FIELDS,
                 query_filter,
             )
             for query in queries
         ]
-        return _rank_movies(rankings, intent, self._retrieval_top_k)
+        ranking_intent = (
+            intent.model_copy(update={"plot_query": ""}) if gentle_occasion else intent
+        )
+        return _rank_movies(
+            rankings, ranking_intent, self._retrieval_top_k, catalog_only
+        )
 
 
 def _rank_movies(
-    rankings: list[list[dict[str, Any]]], intent: Intent, limit: int
+    rankings: list[list[dict[str, Any]]],
+    intent: Intent,
+    limit: int,
+    catalog_only: bool = False,
 ) -> list[MovieCandidate]:
     references = {title.strip().casefold() for title in intent.similar_to}
     terms = _plot_terms(intent.plot_query)
@@ -94,6 +124,14 @@ def _rank_movies(
                 movie,
                 len(terms & _plot_terms(document)) if terms else 0,
             )
+    if catalog_only:
+        # Keep semantic neighbours competitive while favouring well-rated options.
+        ordered_catalog = sorted(
+            enumerate(movie for movie, _ in movies.values()),
+            key=lambda item: (item[1].vote_average or 0) - item[0] / limit,
+            reverse=True,
+        )
+        return [movie for _, movie in ordered_catalog[:limit]]
     ordered = sorted(movies.values(), key=lambda item: item[1], reverse=True)
     # Prefer multi-term evidence over single-word distractors when it exists.
     # Otherwise preserve the semantic pool, including paraphrases with no shared word.

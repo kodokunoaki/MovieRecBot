@@ -485,6 +485,13 @@ def test_slang_repair_skips_negations_titles_and_complex_requests(message: str) 
         ),
         ("Фильм как «Без ужасов»", Intent(genres=["Drama"]), ["Drama"], []),
         (
+            "Хочу атмосферное фантастическое кино, не длиннее 2 часов",
+            Intent(max_runtime=120, plot_query="atmospheric science fiction"),
+            ["Science Fiction"],
+            [],
+        ),
+        ("Посоветуй мрачный детектив", Intent(mood="dark"), ["Mystery"], []),
+        (
             "Хочу комедию или триллер",
             Intent(genres=["Comedy", "Thriller"]),
             ["Comedy", "Thriller"],
@@ -508,6 +515,8 @@ def test_explicit_genre_constraints(
         ("До 85 минут с рейтингом от 7,5", 85, 7.5),
         ("Рейтинг не ниже 10", None, 10),
         ("Комедия до полутора часов", 90, None),
+        ("Посоветуй триллер, не длиннее 2 часов", 120, None),
+        ("Фильм до 2 часов 15 минут", None, None),
         ("Что-то вроде «До 30 минут»", None, None),
         ("Не менее 60 минут, рейтинг не выше 5", None, None),
     ],

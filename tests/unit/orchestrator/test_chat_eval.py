@@ -12,7 +12,7 @@ from qdrant_client import QdrantClient, models
 
 from shared.app.schemas import ChatResponse, MovieCard
 from tests.eval.capture import Case, Facts, Result, capture_one, cases, violations
-from tests.eval.review import load_run, prepare, score
+from tests.eval.review import load_run, metrics, prepare, score
 from tests.eval.workbook import CATALOG_SEPARATOR, export_workbook, workbook_votes
 
 
@@ -124,18 +124,19 @@ def test_blind_review_gates(
         rows = list(csv.DictReader(file))
     with pytest.raises(ValueError, match="expected one vote"):
         score(out)
-    ballot.write_text("id;выбор\n1\n", encoding="utf-8-sig")
+    ballot.write_text("id;подбор;текст\n1;A;\n", encoding="utf-8-sig")
     with pytest.raises(ValueError, match="expected one vote"):
         score(ballot)
-    ballot.write_text("id;выбор\n1;A\n1;B\n", encoding="utf-8-sig")
+    ballot.write_text("id;подбор;текст\n1;A;A\n1;B;B\n", encoding="utf-8-sig")
     with pytest.raises(ValueError, match="expected one vote"):
         score(ballot)
-    ballot.write_text("id;выбор\n", encoding="utf-8-sig")
+    ballot.write_text("id;подбор;текст\n", encoding="utf-8-sig")
     with pytest.raises(ValueError, match="Missing case IDs"):
         score(ballot)
     for row in rows:
         assert "второй вариант" in row[key["candidate"][row["id"]]]
-        row["выбор"] = key["candidate"][row["id"]] if prefer_new else "ничья"
+        row["подбор"] = "ничья"
+        row["текст"] = key["candidate"][row["id"]] if prefer_new else "ничья"
     with ballot.open("w", encoding="utf-8-sig", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=list(rows[0]), delimiter=";")
         writer.writeheader()
@@ -143,7 +144,8 @@ def test_blind_review_gates(
     assert score(ballot) is passes
     workbook = out / "ballot.xlsx"
     book = load_workbook(workbook)
-    book["Оценка"]["B2"] = rows[0]["выбор"]
+    book["Оценка"]["B2"] = rows[0]["подбор"]
+    book["Оценка"]["C2"] = rows[0]["текст"]
     book.save(workbook)
     book.close()
     assert score(out) is passes
@@ -238,3 +240,53 @@ def test_capture_checks_real_response_ids_against_projected_catalog_facts() -> N
     catalog.retrieve.assert_called_once_with(
         "movies", ids=[42], with_payload=list(Facts.model_fields), with_vectors=False
     )
+
+
+def test_metrics_compare_timed_captures_with_historical_runs() -> None:
+    case = Case(id="timing", message="Комедия")
+    reply = ChatResponse(
+        reply_text="Вот фильмы",
+        movie_cards=[
+            MovieCard(tmdb_id=1, title="Film", year=2000),
+            MovieCard(tmdb_id=2, title="Show", year=None, reason="Идёт спектакль."),
+        ],
+    )
+    old = Result(case=case, reply=reply, errors=[], facts={})
+    assert metrics([old]) == {
+        "cards": 2,
+        "missing_descriptions": 1,
+        "missing_description_rate": 0.5,
+        "failed_cases": 0,
+        "timed_replies": 0,
+        "median_ms": None,
+        "p95_ms": None,
+    }
+    timed = [old.model_copy(update={"latency_ms": i}) for i in range(1, 21)]
+    report = metrics(
+        [
+            *timed,
+            old.model_copy(
+                update={"reply": None, "latency_ms": 1000, "errors": ["HTTP 500"]}
+            ),
+        ]
+    )
+    assert (report["median_ms"], report["p95_ms"], report["timed_replies"]) == (
+        10.5,
+        19,
+        20,
+    )
+    assert report["failed_cases"] == 1
+
+
+def test_separate_votes_do_not_hide_a_relevance_regression(tmp_path: Path) -> None:
+    (tmp_path / "key.json").write_text(
+        json.dumps(
+            {"candidate": {"1": "B"}, "failed_cases": 0, "axes": ["подбор", "текст"]}
+        )
+    )
+    csv_path = tmp_path / "ballot.csv"
+    csv_path.write_text("id;подбор;текст\n1;A;B\n", encoding="utf-8-sig")
+    assert not score(csv_path)
+    (tmp_path / "key.json").write_text('{"candidate":{"1":"B"},"failed_cases":0}')
+    csv_path.write_text("id;выбор\n1;B\n", encoding="utf-8-sig")
+    assert score(csv_path)

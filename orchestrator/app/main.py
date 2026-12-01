@@ -13,6 +13,7 @@ from app.core.recommender import Recommender
 from app.core.retriever import QdrantRetriever
 from app.core.session_store import RedisSessionStore
 from app.embedding_client import FastEmbedClient
+from app.synopsis_translator import CatalogTranslator
 from app.llm_client import LLMClientProtocol, LlamaCppClient
 from shared.app.protocols import (
     ConversationHistoryProtocol,
@@ -55,7 +56,9 @@ async def _lifespan(application: FastAPI) -> AsyncGenerator[None]:
             application.state.llm_client
         )
     if not hasattr(application.state, "recommender"):
-        application.state.recommender = Recommender(application.state.llm_client)
+        application.state.recommender = Recommender(
+            application.state.llm_client, CatalogTranslator(settings.synopsis_cache_dir)
+        )
     if not hasattr(application.state, "movie_retriever"):
         embedding_client = FastEmbedClient(settings.embedding_model_name)
         vector_store = QdrantStore(settings.qdrant_url)

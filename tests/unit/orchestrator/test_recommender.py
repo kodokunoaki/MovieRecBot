@@ -3,12 +3,14 @@
 import asyncio
 import json
 import logging
+from unittest.mock import Mock
 import pytest
 from tests.service_imports import activate_service_app
 
 activate_service_app("orchestrator")
 
 from app.core.recommender import Recommender  # noqa: E402
+from app.core.synopsis import catalog_sentence, translation_source  # noqa: E402
 from shared.app.schemas import MovieCandidate  # noqa: E402
 
 
@@ -307,3 +309,95 @@ def test_same_language_response_passes_without_retry(
     assert [(item.tmdb_id, item.reason) for item in result.recommendations] == [
         (438631, reason)
     ]
+
+
+def test_catalog_synopses_keep_ids_and_retry_only_the_invalid_sentence() -> None:
+    movies = _candidates()
+    client = FakeLLMClient(['{"ru":"Астронавты ищут новый дом для человечества."}'])
+    translator = Mock()
+    translator.translate.return_value = [
+        "Семья попадает на пустынную планету.",
+        "Wrong text.",
+    ]
+    result = asyncio.run(Recommender(client, translator).describe_movies(movies))
+    translator.translate.assert_called_once_with([m.overview for m in movies])
+    assert client.messages == [movies[1].overview]
+    assert [r.tmdb_id for r in result.recommendations] == [
+        m.tmdb_id for m in movies[:2]
+    ]
+    assert (
+        result.recommendations[1].reason
+        == "Астронавты ищут новый дом для человечества."
+    )
+
+
+def test_russian_selector_only_sends_selected_synopsis_to_the_writer() -> None:
+    client = FakeLLMClient(
+        [
+            '{"recommendations":[{"index":2,"evidence":"Astronauts seek a new home"}]}',
+            '{"ru":"Астронавты ищут новый дом для человечества."}',
+        ]
+    )
+    result = asyncio.run(
+        Recommender(client).recommend("Фильм про космос", _candidates())
+    )
+    assert [r.tmdb_id for r in result.recommendations] == [157336]
+    assert client.messages[1] == _candidates()[1].overview
+    fields = client.schemas[0]["properties"]["recommendations"]["items"]["anyOf"][0]
+    assert set(fields["properties"]) == {"index", "evidence"}
+
+
+def test_gentle_viewing_occasion_retries_an_abstention_without_outside_weather() -> (
+    None
+):
+    client = FakeLLMClient(
+        [
+            '{"recommendations":[]}',
+            '{"recommendations":[{"index":1,"evidence":"A desert planet"}]}',
+            '{"ru":"Семья попадает на пустынную планету."}',
+        ]
+    )
+    result = asyncio.run(
+        Recommender(client).recommend(
+            "Хочу уютное кино после долгого дня, за окном снег.", _candidates()
+        )
+    )
+    retry = json.loads(client.messages[1])["original_user_message"]
+    assert "friendship" in retry and "уютное кино" in retry and "снег" not in retry
+    assert result.recommendations[0].tmdb_id == _candidates()[0].tmdb_id
+
+
+def test_unsourced_russian_pick_never_reaches_the_synopsis_writer() -> None:
+    pick = '{"recommendations":[{"index":1,"evidence":"Astronauts seek a new home"}]}'
+    client = FakeLLMClient([pick, pick])
+    result = asyncio.run(Recommender(client).recommend("Про космос", _candidates()))
+    assert not result.recommendations and result.reply_text.count("?") == 1
+    assert all("candidates" in json.loads(message) for message in client.messages)
+
+
+def test_catalog_sentence_recovers_full_evidence_and_skips_release_metadata() -> None:
+    overview = "Originally released as a short film. Dr. Grey finds a missing violin. Two sisters carry it home."
+    assert catalog_sentence(overview) == "Dr. Grey finds a missing violin."
+    assert (
+        catalog_sentence(overview, "two sisters carry") == "Two sisters carry it home."
+    )
+    assert catalog_sentence(" ") == ""
+
+
+def test_promotional_evidence_yields_to_the_actual_premise() -> None:
+    opening = "Captures a cultural moment."
+    plot = "A girl repairs a boat with her grandfather."
+    assert catalog_sentence(f"{opening} {plot}", opening) == plot
+
+
+def test_translation_disambiguates_roles_and_vehicles_from_context() -> None:
+    role = "A dresser helps an injured performer backstage."
+    assert translation_source(role) == role.replace("dresser", "theatrical costumer")
+    ship = "Two alien craft land near a farm."
+    assert translation_source(ship) == ship.replace("alien craft", "alien spacecraft")
+    for unchanged in (
+        "In a theatre storeroom the dresser is full of old programmes.",
+        "Artists sell alien crafts at a fair.",
+        "At a dating agency she meets her match.",
+    ):
+        assert translation_source(unchanged) == unchanged

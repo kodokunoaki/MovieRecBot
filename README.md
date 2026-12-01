@@ -2,13 +2,14 @@
 
 A Telegram bot for choosing a movie. Describe what you want to watch in Russian,
 refine the request, or react to a recommendation with 👍 or 👎. The bot searches
-a local TMDB catalog and uses a local LLM to explain its picks.
+a local TMDB catalog and describes each recommendation using its synopsis.
 
 ## Run locally
 
 Use Docker Compose with NVIDIA GPU support. The reference machine has 16 GB RAM
 and 2 GB VRAM. The default is Qwen2.5-3B-Instruct Q4_K_M with 18 layers
-offloaded to the GPU. First startup needs internet access to download the models.
+offloaded to the GPU. Russian plot sentences use a CPU translator with about
+235 MiB of cached weights. First startup needs internet access for the models.
 
 1. From the repository root, create a local configuration if you need one.
 
@@ -55,10 +56,10 @@ offloaded to the GPU. First startup needs internet access to download the models
 ## Development
 
 Run the checks from the repository root. The integration suite needs the running
-backend, a populated catalog and the local FastEmbed model or download access.
+backend, a populated catalog and the FastEmbed and OPUS-MT models or download access.
 For a release comparison, run the [Russian chat eval](tests/eval/README.md).
-Movie cards display catalog runtime and rating. Plot requests can return a
-clarifying question when the retrieved stories do not fit.
+Movie cards pair catalog runtime and rating with a short plot description.
+Plot requests can return a clarifying question when the retrieved stories do not fit.
 
 ```bash
 uv sync --all-packages --frozen

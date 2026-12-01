@@ -10,6 +10,7 @@ from tests.service_imports import activate_service_app
 
 activate_service_app("orchestrator")
 
+from app.core.config import settings  # noqa: E402
 from app.llm_client import LlamaCppClient  # noqa: E402
 from app.core.recommender import Recommender  # noqa: E402
 from shared.app.schemas import MovieCandidate  # noqa: E402
@@ -18,12 +19,14 @@ from shared.app.schemas import MovieCandidate  # noqa: E402
 def test_completion_sends_json_mode_and_the_configured_token_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(settings, "llm_temperature", 0.35)
     schema = {"type": "object", "properties": {"name": {"type": "string"}}}
 
     def handle(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         assert body["response_format"] == {"type": "json_object", "schema": schema}
         assert body["max_tokens"] == 128
+        assert body["temperature"] == 0.35
         assert body["messages"][-1] == {"role": "user", "content": "Запрос"}
         return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
 
