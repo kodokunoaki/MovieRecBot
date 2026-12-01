@@ -113,6 +113,7 @@ def test_chat_loads_feedback_into_the_actual_prompt() -> None:
         history_store=store,
         seen_movies_store=store,
         feedback_store=store,
+        rate_limiter=store,
     )
 
     async def post() -> None:

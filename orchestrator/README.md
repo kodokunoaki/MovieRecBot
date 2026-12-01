@@ -20,6 +20,15 @@ If all unseen candidates fail the active filters, the API returns no cards,
 sets `clarification_needed` and asks which constraint to change. Reuse the
 session to provide a new limit, for example `До 120 минут`.
 
+By default, `POST /chat` accepts up to 1000 Unicode characters per message
+and five requests per `user_id` per 60-second window. The window starts with
+the first accepted request. HTTP 413 asks the viewer to shorten the message
+and consumes no quota. HTTP 429 includes the remaining seconds in
+`Retry-After`. Both return before conversation history or model inference.
+If Redis cannot check the quota, the API returns HTTP 503.
+Set `CHAT_MAX_MESSAGE_CHARS`, `CHAT_RATE_LIMIT` and `CHAT_RATE_WINDOW_SECONDS`
+in the root `.env` to adjust the limits.
+
 `LLM_MAX_TOKENS` limits each structured completion to 384 output tokens by default.
 `LLM_TEMPERATURE` defaults to 0.25. For Russian cards the selector chooses a
 source passage, and a local CPU translator renders it as one sentence.

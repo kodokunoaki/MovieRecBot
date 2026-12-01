@@ -13,6 +13,7 @@ from app.orchestrator_client import OrchestratorClientProtocol
 
 LOGGER = logging.getLogger(__name__)
 router = Router()
+_SERVICE_ERROR = "Что-то пошло не так. Попробуйте ещё раз чуть позже."
 
 
 @router.message(F.text & ~F.text.startswith("/"))
@@ -33,9 +34,19 @@ async def handle_chat_message(
             user_id=str(message.from_user.id),
             message=message.text,
         )
+    except httpx.HTTPStatusError as exc:
+        detail = _limit_message(exc.response)
+        if detail:
+            await message.answer(detail, parse_mode=None)
+        else:
+            LOGGER.warning(
+                "Orchestrator returned HTTP %d for chat", exc.response.status_code
+            )
+            await message.answer(_SERVICE_ERROR)
+        return
     except httpx.RequestError:
         LOGGER.warning("Could not reach the orchestrator for a chat request")
-        await message.answer("Что-то пошло не так. Попробуйте ещё раз чуть позже.")
+        await message.answer(_SERVICE_ERROR)
         return
 
     await message.answer(
@@ -43,3 +54,15 @@ async def handle_chat_message(
         parse_mode=ParseMode.HTML,
         reply_markup=feedback_keyboard(response),
     )
+
+
+def _limit_message(response: httpx.Response) -> str:
+    """Display the orchestrator's current length limit or retry time as plain text."""
+    if response.status_code not in (413, 429):
+        return ""
+    try:
+        data = response.json()
+    except ValueError:
+        return ""
+    detail = data.get("detail") if isinstance(data, dict) else None
+    return detail if isinstance(detail, str) else ""

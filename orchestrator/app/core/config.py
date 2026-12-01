@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     qdrant_url: str = "http://qdrant:6333"
     retrieval_top_k: int = Field(default=5, gt=0)
     redis_url: str = "redis://redis:6379"
+    chat_max_message_chars: int = Field(default=1000, gt=0)
+    chat_rate_limit: int = Field(default=5, gt=0)
+    chat_rate_window_seconds: int = Field(default=60, gt=0)
     session_ttl_seconds: int = Field(default=86400, gt=0)
     history_turn_limit: int = Field(default=5, gt=0)
     feedback_limit: int = Field(default=10, gt=0)

@@ -42,8 +42,11 @@ re-embedding the catalog.
 
 ## Recommendation flow
 
-1. On `POST /chat`, the orchestrator reads the session. Recognized follow-ups
-   receive turns from the current topic and recent reactions as soft preferences.
+1. On `POST /chat`, the orchestrator checks message length, then atomically
+   reserves a request in a per-user Redis window before reading the session.
+   Rejected attempts leave the conversation and the window expiry untouched.
+   Recognized follow-ups receive turns from the current topic and recent
+   reactions as soft preferences.
    The LLM returns a validated `Intent`. Invalid output gets one corrective
    retry. If clarification is needed, the response contains a question and no cards.
 2. The retriever embeds the viewer's wording and, when available, the English

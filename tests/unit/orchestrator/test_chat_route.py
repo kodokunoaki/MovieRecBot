@@ -1,22 +1,131 @@
 """Unit tests for the orchestrator's two-stage chat pipeline."""
 
 import asyncio
-from unittest.mock import Mock
+import json
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
 from tests.service_imports import activate_service_app
 
 activate_service_app("orchestrator")
 
+from app.core.config import settings  # noqa: E402
 from app.core.explicit_constraints import only_catalog_constraints  # noqa: E402
 from app.core.intent_extractor import IntentExtractor  # noqa: E402
 from app.core.recommender import Recommender  # noqa: E402
 from app.main import create_app  # noqa: E402
 from shared.app.protocols import MovieRetrieverProtocol  # noqa: E402
-from shared.app.schemas import Intent, MovieCandidate  # noqa: E402
+from shared.app.schemas import FeedbackEntry, Intent, MovieCandidate  # noqa: E402
 from shared.app.schemas import Turn  # noqa: E402
 from tests.unit.orchestrator.test_session_store import FakeSessionStore  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "message,limit_result,status",
+    [
+        ("🎬" * 9, 0, 413),
+        ("🎬" * 8, 0, 200),
+        ("короткий", 17, 429),
+        ("короткий", RedisConnectionError(), 503),
+    ],
+)
+def test_chat_admission_precedes_history_and_model(
+    message: str,
+    limit_result: int | Exception,
+    status: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "chat_max_message_chars", 8)
+    limiter = AsyncMock()
+    if isinstance(limit_result, Exception):
+        limiter.reserve_chat.side_effect = limit_result
+    else:
+        limiter.reserve_chat.return_value = limit_result
+    llm = AsyncMock()
+    llm.complete.return_value = Intent(clarification_needed=True).model_dump_json()
+    store = FakeSessionStore()
+    app = create_app(
+        llm,
+        RaisingMovieRetriever(),
+        IntentExtractor(llm),
+        Recommender(llm),
+        history_store=store,
+        seen_movies_store=store,
+        feedback_store=store,
+        rate_limiter=limiter,
+    )
+    reply = asyncio.run(_post_chat(app, message))
+    assert reply.status_code == status
+    if status == 413:
+        limiter.reserve_chat.assert_not_awaited()
+        assert "8" in reply.json()["detail"]
+    else:
+        limiter.reserve_chat.assert_awaited_once_with(
+            "1", settings.chat_rate_limit, settings.chat_rate_window_seconds
+        )
+    if status == 200:
+        llm.complete.assert_awaited_once()
+        assert store.turns[0].user_message == message
+    else:
+        llm.complete.assert_not_awaited()
+        assert not store.events
+    if status == 429:
+        assert reply.headers["retry-after"] == "17"
+
+
+def test_raw_filter_instead_of_intent_never_reaches_retrieval() -> None:
+    llm = AsyncMock()
+    llm.complete.return_value = '{"query_filter":{"must":[]}}'
+    store = FakeSessionStore()
+    app = create_app(
+        llm,
+        RaisingMovieRetriever(),
+        IntentExtractor(llm),
+        Recommender(llm),
+        history_store=store,
+        seen_movies_store=store,
+        feedback_store=store,
+        rate_limiter=store,
+    )
+    reply = asyncio.run(_post_chat(app, "Фильм до 90 минут"))
+    assert reply.status_code == 200 and reply.json()["clarification_needed"]
+    assert reply.json()["movie_cards"] == []
+    assert llm.complete.await_count == 2
+    assert not store.seen
+
+
+def test_legacy_turn_and_feedback_text_are_bounded_on_followup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "chat_max_message_chars", 8)
+    original = Turn(user_message="комедия " * 20, intent=Intent(max_runtime=90))
+    store = FakeSessionStore([original])
+    store.feedback.append(FeedbackEntry(tmdb_id=1, title="а" * 100, feedback="like"))
+    llm = AsyncMock()
+    llm.complete.return_value = Intent().model_dump_json()
+    retriever = Mock(spec=MovieRetrieverProtocol)
+    retriever.retrieve.return_value = []
+    app = create_app(
+        llm,
+        retriever,
+        IntentExtractor(llm),
+        Recommender(llm),
+        history_store=store,
+        seen_movies_store=store,
+        feedback_store=store,
+        rate_limiter=store,
+    )
+    assert asyncio.run(_post_chat(app, "Ещё")).status_code == 200
+    context = json.loads(llm.complete.await_args.args[0])
+    assert context["recent_turns"][0]["user_message"] == original.user_message[:8]
+    assert context["recent_turns"][0]["intent"]["max_runtime"] == 90
+    assert context["recent_feedback"][0]["title"] == "а" * 8
+    assert (
+        retriever.retrieve.call_args.kwargs["search_text"]
+        == original.user_message[:8] + "\nЕщё"
+    )
 
 
 class StubLLMClient:
@@ -94,6 +203,7 @@ def test_chat_runs_the_two_stage_pipeline_and_merges_candidate_details() -> None
         history_store=store,
         seen_movies_store=store,
         feedback_store=store,
+        rate_limiter=store,
     )
 
     response = asyncio.run(_post_chat(app, "хочу атмосферную фантастику"))
@@ -151,6 +261,7 @@ def test_chat_skips_retrieval_and_recommendation_for_a_clarification() -> None:
         history_store=store,
         seen_movies_store=store,
         feedback_store=store,
+        rate_limiter=store,
     )
 
     response = asyncio.run(_post_chat(app, "посоветуй что-нибудь"))
@@ -215,6 +326,7 @@ def test_empty_search_requests_new_conditions_and_remembers_intent(
         history_store=store,
         seen_movies_store=store,
         feedback_store=store,
+        rate_limiter=store,
     )
     message = "Хочу фильм"
     if intent.min_vote_average is not None:
@@ -250,6 +362,7 @@ def test_topic_followup_reaches_both_stages_and_abstention_marks_no_cards() -> N
         history_store=store,
         seen_movies_store=store,
         feedback_store=store,
+        rate_limiter=store,
     )
     reply = asyncio.run(_post_chat(app, current)).json()
     assert retriever.search_text == f"{first}\n{current}"
@@ -275,6 +388,7 @@ def test_verified_catalog_only_match_gets_a_synopsis_on_retry() -> None:
         history_store=store,
         seen_movies_store=store,
         feedback_store=store,
+        rate_limiter=store,
     )
     reply = asyncio.run(
         _post_chat(app, "Хочу фантастический фильм до 160 минут")
@@ -325,6 +439,7 @@ def test_atmospheric_genre_abstention_uses_the_mood_ranked_filtered_pool() -> No
         history_store=store,
         seen_movies_store=store,
         feedback_store=store,
+        rate_limiter=store,
     )
     reply = asyncio.run(
         _post_chat(app, "Хочу атмосферное фантастическое кино, не длиннее 3 часов")

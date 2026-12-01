@@ -3,6 +3,8 @@
 A Telegram bot for choosing a movie. Describe what you want to watch in Russian,
 refine the request, or react to a recommendation with 👍 or 👎. The bot searches
 a local TMDB catalog and describes each recommendation using its synopsis.
+Chat defaults to 1000 characters per message and five requests per minute
+per user. The [orchestrator settings](orchestrator/README.md) control both limits.
 
 ## Run locally
 

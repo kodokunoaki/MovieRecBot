@@ -13,12 +13,9 @@
 - [x] 10 — One catalog-based Russian plot sentence for recommended films, including genre, runtime and rating requests.
 - [x] 11 — Mood and audience ranking with checks for a rainy evening, comedy without romance and family films without animation.
 - [x] 12 — Completed blind comparison with separate votes for selection and wording, plus missing descriptions and local response latency.
+- [x] 13 — Chat length and per-user rate limits before inference. Regression
+  tests cover concurrent requests and enforce catalog filters with untrusted text.
 
 The Telegram conversation and feedback buttons were verified manually on
 2026-10-07. Automated checks live in [unit tests](tests/unit) and
 [integration tests](tests/integration).
-
-## Next goal
-
-- [ ] 13 — Cap input length and per-user request rate before calling the local
-  model. Test that untrusted text cannot bypass validated catalog filters.

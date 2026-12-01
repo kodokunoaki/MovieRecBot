@@ -2,7 +2,8 @@
 
 from typing import Annotated, cast
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from redis.exceptions import RedisError
 
 from app.core.config import settings
 from app.core.explicit_constraints import only_catalog_constraints
@@ -12,6 +13,7 @@ from app.core.intent_extractor import (
     request_context,
 )
 from app.core.recommender import RecommendationResult, Recommender
+from app.core.session_store import ChatRateLimiterProtocol
 from shared.app.protocols import (
     ConversationHistoryProtocol,
     FeedbackProtocol,
@@ -80,9 +82,34 @@ async def feedback(
     return FeedbackResponse()
 
 
+async def admit_chat_request(
+    chat_request: ChatRequest, request: Request
+) -> ChatRequest:
+    """Reject oversized or over-quota messages before touching conversation state."""
+    limit = settings.chat_max_message_chars
+    if len(chat_request.message) > limit:
+        raise HTTPException(413, f"Сократите запрос до {limit} символов.")
+    limiter: ChatRateLimiterProtocol = request.app.state.rate_limiter
+    try:
+        wait = await limiter.reserve_chat(
+            chat_request.user_id,
+            settings.chat_rate_limit,
+            settings.chat_rate_window_seconds,
+        )
+    except RedisError as exc:
+        raise HTTPException(503, "Сервис временно недоступен.") from exc
+    if wait:
+        raise HTTPException(
+            429,
+            f"Слишком много запросов. Попробуйте через {wait} с.",
+            headers={"Retry-After": str(wait)},
+        )
+    return chat_request
+
+
 @router.post("/chat", response_model=ChatResponse)
 async def chat(
-    chat_request: ChatRequest,
+    chat_request: Annotated[ChatRequest, Depends(admit_chat_request)],
     intent_extractor: Annotated[IntentExtractor, Depends(get_intent_extractor)],
     movie_retriever: Annotated[MovieRetrieverProtocol, Depends(get_movie_retriever)],
     recommender: Annotated[Recommender, Depends(get_recommender)],
@@ -92,16 +119,24 @@ async def chat(
     feedback_store: Annotated[FeedbackProtocol, Depends(get_feedback_store)],
 ) -> ChatResponse:
     """Extract intent, retrieve filtered candidates, and recommend them."""
-    recent_turns = await history_store.get_recent_turns(
-        chat_request.user_id, settings.history_turn_limit
-    )
+    limit = settings.chat_max_message_chars
+    # Older turns predate the cap. Keep their validated intent for follow-ups.
+    recent_turns = [
+        turn.model_copy(update={"user_message": turn.user_message[:limit]})
+        for turn in await history_store.get_recent_turns(
+            chat_request.user_id, settings.history_turn_limit
+        )
+    ]
     seen_movie_ids = await seen_movies_store.get_seen_movie_ids(chat_request.user_id)
     intent = await intent_extractor.extract(
         chat_request.message,
         recent_turns,
-        recent_feedback=await feedback_store.get_recent_feedback(
-            chat_request.user_id, settings.feedback_limit
-        ),
+        recent_feedback=[
+            item.model_copy(update={"title": item.title[:limit]})
+            for item in await feedback_store.get_recent_feedback(
+                chat_request.user_id, settings.feedback_limit
+            )
+        ],
     )
     search_text = "\n".join(
         [
