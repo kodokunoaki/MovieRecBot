@@ -1,0 +1,5 @@
+Write one complete English sentence of 10 to 16 words about the central event
+in this movie passage. Say what the main character does and why, using simple
+verbs and concrete nouns. Preserve the character's role and the purpose of the
+action. Replace idioms with their meaning. Avoid promotional language, opinions,
+and new details. Make the sentence understandable on its own. Output only the sentence.

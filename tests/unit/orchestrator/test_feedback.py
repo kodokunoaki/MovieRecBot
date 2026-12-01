@@ -10,6 +10,7 @@ from tests.service_imports import activate_service_app
 
 activate_service_app("orchestrator")
 
+from app.core.recommender import Recommender  # noqa: E402
 from app.core.intent_extractor import IntentExtractor  # noqa: E402
 from app.main import create_app  # noqa: E402
 from shared.app.schemas import Feedback, FeedbackEntry, Intent, Turn  # noqa: E402
@@ -102,15 +103,17 @@ def test_chat_loads_feedback_into_the_actual_prompt() -> None:
         [
             Intent(genres=["Science Fiction"]).model_dump_json(),
             '{"reply_text":"Вот варианты.","recommendations":'
-            '[{"index":1,"reason":"Космос."}]}',
+            '[{"index":1,"evidence":"A desert planet","reason":"Космос."}]}',
         ]
     )
     app = create_app(
         llm_client=llm,
+        recommender=Recommender(llm),
         movie_retriever=StubMovieRetriever(),
         history_store=store,
         seen_movies_store=store,
         feedback_store=store,
+        rate_limiter=store,
     )
 
     async def post() -> None:

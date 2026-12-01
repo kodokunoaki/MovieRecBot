@@ -87,7 +87,8 @@ def test_dispatcher_sends_a_nonempty_reply_from_live_orchestrator(
                     "date": 0,
                     "chat": {"id": user_id, "type": "private"},
                     "from": {"id": user_id, "is_bot": False, "first_name": "Test"},
-                    "text": "хочу атмосферное фантастическое кино",
+                    # A catalog-only match exercises both delivery and the keyboard.
+                    "text": "хочу фантастический фильм",
                 },
             },
             context={"bot": bot},

@@ -24,6 +24,10 @@ class FakeSessionStore:
         self.events: list[str] = []
         self.shown_batches: list[list[int]] = []
 
+    async def reserve_chat(self, user_id: str, limit: int, window_seconds: int) -> int:
+        """Admit requests used by tests that focus on session behaviour."""
+        return 0
+
     async def get_recent_turns(self, user_id: str, limit: int) -> list[Turn]:
         """Return the bounded history and record the load."""
         assert user_id

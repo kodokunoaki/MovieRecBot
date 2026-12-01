@@ -22,4 +22,9 @@ def _format_movie_card(index: int, movie_card: MovieCard) -> str:
     year = str(movie_card.year) if movie_card.year is not None else "год не указан"
     title = escape(movie_card.title)
     reason = escape(movie_card.reason)
-    return f"<b>{index}. {title} ({year})</b>\n{reason}"
+    return "\n".join(
+        filter(
+            None,
+            [f"<b>{index}. {title} ({year})</b>", movie_card.catalog_line(), reason],
+        )
+    )

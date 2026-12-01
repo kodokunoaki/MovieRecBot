@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
+import pytest
 from tests.service_imports import activate_service_app
 
 activate_service_app("bot")
@@ -19,6 +20,32 @@ class TimeoutOrchestratorClient:
     async def chat(self, user_id: str, message: str) -> object:
         """Raise a timeout instead of returning a recommendation."""
         raise httpx.ReadTimeout("The orchestrator did not respond")
+
+
+@pytest.mark.parametrize(
+    "status,detail",
+    [
+        (413, "Сократите запрос до 1000 символов."),
+        (429, "Слишком много запросов. Попробуйте через 12 с."),
+    ],
+)
+def test_handler_explains_rejections_without_retrying(status: int, detail: str) -> None:
+    request = httpx.Request("POST", "http://orchestrator/chat")
+    response = httpx.Response(status, json={"detail": detail}, request=request)
+    client = AsyncMock()
+    client.chat.side_effect = httpx.HTTPStatusError(
+        "rejected", request=request, response=response
+    )
+    message = SimpleNamespace(
+        from_user=SimpleNamespace(id=42),
+        text="Фильм",
+        chat=SimpleNamespace(id=42),
+        bot=SimpleNamespace(send_chat_action=AsyncMock()),
+        answer=AsyncMock(),
+    )
+    asyncio.run(handle_chat_message(message, client))
+    client.chat.assert_awaited_once_with(user_id="42", message="Фильм")
+    message.answer.assert_awaited_once_with(detail, parse_mode=None)
 
 
 def test_chat_handler_replies_after_an_orchestrator_timeout() -> None:

@@ -20,3 +20,4 @@ models/
 *.gguf
 docker-data/
 ingestion/data/
+/.eval/

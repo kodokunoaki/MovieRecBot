@@ -1,156 +1,77 @@
-# movie-rec-bot — «Что посмотреть?»
+# MovieRec — «Что посмотреть?»
 
-![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white)
-![uv managed](https://img.shields.io/badge/dependencies-uv-654FF0?logo=uv&logoColor=white)
-![ruff format](https://img.shields.io/badge/format-ruff-D7FF64?logo=ruff&logoColor=111111)
-[![Lint](https://github.com/kodokunoaki/MovieRecBot/actions/workflows/lint.yml/badge.svg)](https://github.com/kodokunoaki/MovieRecBot/actions/workflows/lint.yml)
-[![Tests](https://github.com/kodokunoaki/MovieRecBot/actions/workflows/test.yml/badge.svg)](https://github.com/kodokunoaki/MovieRecBot/actions/workflows/test.yml)
+A Telegram bot for choosing a movie. Describe what you want to watch in Russian,
+refine the request, or react to a recommendation with 👍 or 👎. The bot searches
+a local TMDB catalog and describes each recommendation using its synopsis.
+Chat defaults to 1000 characters per message and five requests per minute
+per user. The [orchestrator settings](orchestrator/README.md) control both limits.
 
-A Telegram chatbot that recommends movies using a local LLM (Qwen2.5-3B-Instruct
-via llama.cpp) and RAG over a movie catalog stored in Qdrant.
+## Run locally
 
----
+Use Docker Compose with NVIDIA GPU support. The reference machine has 16 GB RAM
+and 2 GB VRAM. The default is Qwen2.5-3B-Instruct Q4_K_M with 18 layers
+offloaded to the GPU. Russian plot sentences use a CPU translator with about
+235 MiB of cached weights. First startup needs internet access for the models.
 
-## What it does
+1. From the repository root, create a local configuration if you need one.
 
-You can send the orchestrator a movie request (for example, "something
-atmospheric like Dune"), and it currently:
-
-1. Loads recent conversation turns, shown movie IDs, and feedback from Redis
-2. Extracts a validated structured intent with the local LLM, carrying prior
-   preferences into follow-up messages and considering relevant likes/dislikes
-   as soft stylistic context; a small context gate keeps history and feedback
-   out of independent new requests and older topics out of later refinements,
-   including comparative follow-ups; misplaced canonical genre references
-   are normalized into an empty genre field
-3. Embeds descriptive intent prose and retrieves Qdrant candidates with genre,
-   runtime, and explicit rating filters, excluding already shown movies even
-   when preference filters are relaxed
-4. Produces a structured recommendation reply and per-movie reasons from only
-   those candidates
-5. Saves the user message and intent, plus the IDs of cards actually shown
-
-Sessions retain five recent turns by default and expire after 24 hours of
-inactivity. Each movie has 👍/👎 buttons with a confirmation toast. Redis keeps
-the ten most recent movie reactions by default; changing a reaction replaces
-the previous one. Feedback nudges relevant follow-ups without adding retrieval
-filters or a permanent profile.
-
----
-
-## Services
-
-| Service        | What it does                                            |
-|----------------|-----------------------------------------------------------|
-| `bot`          | Telegram interface (aiogram)                                |
-| `orchestrator` | FastAPI service: intent extraction, retrieval, and recommendations |
-| `llm_server`   | llama.cpp server running Qwen2.5-3B-Instruct GGUF             |
-| `ingestion`    | One-time load of the TMDB CSV snapshot into Qdrant            |
-| `qdrant`       | Vector store for the movie catalog                            |
-| `redis`        | Conversation history, shown movies, and temporary feedback                 |
-
----
-
-## Prerequisites
-
-- Docker and Docker Compose
-- [uv](https://docs.astral.sh/uv/) for local (non-Docker) development
-- A GPU is recommended for `llm_server` (CUDA image, `--n-gpu-layers`
-  configurable — see below) but not strictly required; it will run on CPU
-  more slowly if no GPU is available
-- A Telegram bot token (from [@BotFather](https://t.me/BotFather))
-- The TMDB CSV snapshot (see "Data" below)
-
----
-
-## Setup
-
-1. Copy the environment template and fill in your values:
    ```bash
-   cp .env.example .env
+   cp -n .env.example .env
    ```
 
-2. Place the TMDB dataset at `ingestion/data/TMDB_movie_dataset_v11.csv`
-   (see "Data" section below for details — this file is not committed to
-   the repo).
+   For Telegram, set `TELEGRAM_BOT_TOKEN` to your token from
+   [BotFather](https://t.me/BotFather). Clear the example `HF_TOKEN` value
+   or supply a valid Hugging Face token for model downloads.
 
-3. Install dependencies (for local dev outside Docker):
+2. Start the backend and wait for both endpoints to respond.
+
    ```bash
-   uv sync --all-packages
+   docker compose up -d qdrant redis llm_server orchestrator
+   curl -fsS http://127.0.0.1:8081/v1/models
+   curl -fsS http://127.0.0.1:8000/health
    ```
 
-4. Bring up the stack:
+3. Check the movie catalog.
+
    ```bash
-   docker compose up -d
+   curl -fsS http://127.0.0.1:6333/collections/movies
    ```
 
-   On first run, `llm_server` downloads the model from Hugging Face — this
-   can take several minutes depending on your connection. Subsequent
-   restarts reuse the cached model (`model-cache` volume).
+   A completed import of the project snapshot has `result.points_count = 50000`
+   at the default limit. Reuse that catalog on restart. For a first or interrupted
+   import, place the frozen CSV at `ingestion/data/TMDB_movie_dataset_v11.csv`
+   and run from the repository root with Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
-5. Run the ingestion pipeline once, to populate Qdrant (only needed the
-   first time, or after intentionally replacing the CSV snapshot):
    ```bash
-   cd ingestion
-   uv run python -m app.load_dump
-   QDRANT_URL=http://127.0.0.1:6333 uv run python -m app.embed_and_upsert
+   uv sync --all-packages --frozen
+   PYTHONPATH=ingestion:. QDRANT_URL=http://127.0.0.1:6333 \
+     uv run --env-file .env python -m app.embed_and_upsert
    ```
 
-6. Check that things are up:
+4. Start the bot, open its Telegram chat and send `/start`.
+   To try the backend directly, use the [HTTP example](orchestrator/README.md).
+
    ```bash
-   curl http://localhost:8000/health        # orchestrator
-   curl http://localhost:8081/v1/models      # llm_server
+   docker compose up -d bot
    ```
-
----
-
-## Configuration
-
-All configuration is via environment variables — see `.env.example` for the
-full, current list. Key ones:
-
-| Variable | Purpose |
-|---|---|
-| `TELEGRAM_BOT_TOKEN` | Token from BotFather |
-| `LLM_IMAGE` | llama.cpp server image (default: prebuilt CUDA image) |
-| `LLM_BASE_URL` | OpenAI-compatible llama.cpp URL used by the orchestrator |
-| `LLM_API_KEY` | API key sent by the orchestrator (not required by default llama.cpp) |
-| `LLM_REQUEST_TIMEOUT_SECONDS` | Timeout for one orchestrator-to-LLM request |
-| `HF_TOKEN` | Optional Hugging Face token used when downloading embedding model files |
-| `QDRANT_URL` | Qdrant URL used by the orchestrator and ingestion service |
-| `RETRIEVAL_TOP_K` | Number of vector-search candidates considered per request |
-| `REDIS_URL` | Redis connection URL for orchestrator sessions |
-| `SESSION_TTL_SECONDS` | Session inactivity expiry, default 86400 seconds |
-| `HISTORY_TURN_LIMIT` | Maximum saved and prompted conversation turns, default 5 |
-| `FEEDBACK_LIMIT` | Maximum saved and prompted movie reactions, default 10 |
-| `MODEL_REPO` / `MODEL_FILE` | Which GGUF model to pull from Hugging Face |
-| `LLM_CONTEXT_SIZE` | Context window for the LLM server |
-| `LLM_GPU_LAYERS` | Number of layers offloaded to GPU |
-| `TMDB_DUMP_PATH` | Path to the local, frozen TMDB CSV snapshot |
-| `EMBEDDING_MODEL_NAME` | Embedding model used for Qdrant vectors |
-| `MOVIE_INGESTION_LIMIT` | Number of highest-popularity usable movies to ingest |
-| `INGESTION_BATCH_SIZE` | Number of documents embedded and upserted per batch |
-
-This section must stay in sync with the actual `Settings` fields in each
-service — update it whenever configuration changes.
-
----
-
-## Data
-
-The movie catalog comes from a **frozen TMDB CSV snapshot**
-(dated 2026-07-15), not a live API. This is a
-deliberate choice for this personal, non-commercial project.
-
----
 
 ## Development
 
-Quick reference for pre-commit checklist:
+Run the checks from the repository root. The integration suite needs the running
+backend, a populated catalog and the FastEmbed and OPUS-MT models or download access.
+For a release comparison, run the [Russian chat eval](tests/eval/README.md).
+Movie cards pair catalog runtime and rating with a short plot description.
+Plot requests can return a clarifying question when the retrieved stories do not fit.
 
 ```bash
-uv run ruff format .                                    # format
-uv run pylint bot orchestrator ingestion shared          # lint
-uv run pytest tests/unit                                 # unit tests
-uv run pytest tests/integration -m integration            # integration tests (needs docker compose up)
+uv sync --all-packages --frozen
+uv run ruff format --check .
+uv run ruff check .
+uv run pylint bot orchestrator ingestion shared
+uv run pytest tests/unit
+uv run pytest tests/integration -m integration
 ```
+
+[Configuration](.env.example) · [Architecture and data](ARCHITECTURE.md) ·
+[Build status](PROGRESS.md) · [Telegram bot](bot/README.md) ·
+[Orchestrator API](orchestrator/README.md)

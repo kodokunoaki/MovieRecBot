@@ -41,7 +41,11 @@ class MovieRetrieverProtocol(Protocol):
     """Retrieve compact movie candidates for a structured search intent."""
 
     def retrieve(
-        self, intent: Intent, seen_movie_ids: set[int] | None = None
+        self,
+        intent: Intent,
+        seen_movie_ids: set[int] | None = None,
+        *,
+        search_text: str = "",
     ) -> list[MovieCandidate]:
         """Return movie candidates for the supplied validated intent."""
 

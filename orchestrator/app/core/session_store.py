@@ -1,9 +1,18 @@
 """Redis-backed bounded conversation history and shown-movie identifiers."""
 
+from typing import Protocol
+
 from redis.asyncio import Redis
 from redis.exceptions import WatchError
 
 from shared.app.schemas import FeedbackEntry, Turn
+
+
+class ChatRateLimiterProtocol(Protocol):
+    """Reserve one chat request per call, across orchestrator workers."""
+
+    async def reserve_chat(self, user_id: str, limit: int, window_seconds: int) -> int:
+        """Return zero on admission or the seconds until this user may retry."""
 
 
 class RedisSessionStore:
@@ -20,6 +29,16 @@ class RedisSessionStore:
         self._ttl = session_ttl_seconds
         self._turn_limit = history_turn_limit
         self._feedback_limit = feedback_limit
+
+    async def reserve_chat(self, user_id: str, limit: int, window_seconds: int) -> int:
+        """Count attempts atomically without extending an existing window."""
+        key = f"chat-rate:{user_id}"
+        async with self._client.pipeline(transaction=True) as pipeline:
+            pipeline.incr(key)
+            pipeline.expire(key, window_seconds, nx=True)
+            pipeline.pttl(key)
+            count, _, ttl_ms = await pipeline.execute()
+        return max(1, (ttl_ms + 999) // 1000) if count > limit else 0
 
     async def get_recent_turns(self, user_id: str, limit: int) -> list[Turn]:
         """Read up to the requested number of turns, oldest first."""
