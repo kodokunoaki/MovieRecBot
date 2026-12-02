@@ -3,8 +3,8 @@
 Send `/start`, then a text request such as `Хочу комедию до полутора часов`.
 The bot sends ordinary messages to `POST /chat` and formats replies as escaped
 Telegram HTML. Cards show the known catalog runtime and rating below the title.
-A message over the length limit prompts the viewer to shorten it. When the
-viewer sends messages too quickly, the bot reports how many seconds to wait.
+A message over the length limit prompts the user to shorten it. When the
+user sends messages too quickly, the bot reports how many seconds to wait.
 A clarification appears as a single question. Tapping 👍 or 👎 sends the card's
 movie ID, title and the reacting user's ID to `POST /feedback`. A toast
 confirms the reaction.

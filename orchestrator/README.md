@@ -22,7 +22,7 @@ session to provide a new limit, for example `До 120 минут`.
 
 By default, `POST /chat` accepts up to 1000 Unicode characters per message
 and five requests per `user_id` per 60-second window. The window starts with
-the first accepted request. HTTP 413 asks the viewer to shorten the message
+the first accepted request. HTTP 413 asks the user to shorten the message
 and consumes no quota. HTTP 429 includes the remaining seconds in
 `Retry-After`. Both return before conversation history or model inference.
 If Redis cannot check the quota, the API returns HTTP 503.
