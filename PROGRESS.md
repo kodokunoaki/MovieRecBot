@@ -15,6 +15,8 @@
 - [x] 12 — Completed blind comparison with separate votes for selection and wording, plus missing descriptions and local response latency.
 - [x] 13 — Chat length and per-user rate limits before inference. Regression
   tests cover concurrent requests and enforce catalog filters with untrusted text.
+- [x] Documented the [recommendation flow](docs/showcase/movie-rec-flow.excalidraw)
+  and [service architecture](docs/showcase/services.excalidraw) in Excalidraw.
 
 The Telegram conversation and feedback buttons were verified manually on
 2026-10-07. Automated checks live in [unit tests](tests/unit) and

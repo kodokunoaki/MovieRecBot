@@ -1,10 +1,20 @@
-# MovieRec — «Что посмотреть?»
+# MovieRec — What should I watch?
 
 A Telegram bot for choosing a movie. Describe what you want to watch in Russian,
 refine the request, or react to a recommendation with 👍 or 👎. The bot searches
 a local TMDB catalog and describes each recommendation using its synopsis.
 Chat defaults to 1000 characters per message and five requests per minute
 per user. The [orchestrator settings](orchestrator/README.md) control both limits.
+
+You can also ask in English. In a local run,
+`Recommend a science fiction film about first contact.` returned *Contact*
+with an English plot description. The Telegram welcome message, feedback
+confirmations and some clarifying questions are in Russian. The 30-message
+chat evaluation covers Russian conversations.
+
+[Recommendation flow](docs/showcase/README.md#from-request-to-movie-card) ·
+[Service diagram](docs/showcase/README.md#movierec-services) ·
+[Screenshot walkthrough](docs/showcase/README.md#screenshot-walkthrough)
 
 ## Run locally
 
@@ -74,4 +84,4 @@ uv run pytest tests/integration -m integration
 
 [Configuration](.env.example) · [Architecture and data](ARCHITECTURE.md) ·
 [Build status](PROGRESS.md) · [Telegram bot](bot/README.md) ·
-[Orchestrator API](orchestrator/README.md)
+[Orchestrator API](orchestrator/README.md) · [Showcase](docs/showcase/README.md) 

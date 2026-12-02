@@ -49,7 +49,7 @@ re-embedding the catalog.
    reactions as soft preferences.
    The LLM returns a validated `Intent`. Invalid output gets one corrective
    retry. If clarification is needed, the response contains a question and no cards.
-2. The retriever embeds the viewer's wording and, when available, the English
+2. The retriever embeds the user's wording and, when available, the English
    plot phrase or mood from intent extraction. It interleaves the two rankings
    inside one candidate limit. Matches on multiple plot terms in the overview
    or catalog keywords take precedence over single-word matches. Both searches
@@ -57,7 +57,7 @@ re-embedding the catalog.
    Reference titles are excluded. For requests covered entirely by catalog
    filters, retrieval embeds the requested genre and ranks its neighbours by
    rating and semantic position. Exclusions remain in the database filter.
-   An empty pool prompts the viewer to change a constraint.
+   An empty pool prompts the user to change a constraint.
 3. For Russian plot or mood requests the selector cites a passage from a
    numbered candidate and can ask a question if none fits. Requests covered
    by catalog filters skip that call. The orchestrator recovers one complete

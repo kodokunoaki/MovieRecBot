@@ -20,12 +20,12 @@ uv run python -m tests.eval.capture .eval/candidate.jsonl
 uv run python -m tests.eval.review prepare .eval/baseline.jsonl .eval/candidate.jsonl .eval/review
 ```
 
-Open `.eval/review/ballot.xlsx`. On the **Оценка** sheet, read the viewer's
-request and both replies. Choose `A`, `B` or `ничья` in each yellow column.
-**подбор** rates how well the films fit the request. **текст** rates the clarity,
-specificity and naturalness of the Russian reply. For a clarification, rate
+Open `.eval/review/ballot.xlsx`. On the **Оценка** (Review) sheet, read the user's
+request and both replies. Choose `A`, `B` or `ничья` (tie) in each yellow column.
+**подбор** (selection) rates how well the films fit the request. **текст** (wording) rates
+the clarity, specificity and naturalness of the Russian reply. For a clarification, rate
 whether asking was appropriate and how clearly the question was phrased.
-Use **Каталог** to check facts by ID. Save the workbook after voting.
+Use **Каталог** (Catalog) to check facts by ID. Save the workbook after voting.
 Keep `key.json` separate from the reviewer until all votes are in.
 
 ```bash
